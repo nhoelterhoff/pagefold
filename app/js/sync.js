@@ -1,0 +1,294 @@
+// Two-way sync with the reading repository, in the layout githubsync.koplugin uses.
+//
+// Read:   epubs/, archive/, metadata/*.metadata.lua (Kindle backups), metadata/progress/<sha>/*.json
+// Write:  metadata/progress/<sha>/<this device>.json   reading position, format of reading_progress.lua
+//         metadata/annotations/<sha>/iphone.json       this app's highlights, notes and bookmarks
+//         notes/<book>.iphone.md                       the same as Markdown, format of notes_export.lua
+// Files the Kindle writes are never changed.
+import { GitHub, GitHubError } from './github.js';
+import { gitBlobSha, randomId } from './hash.js';
+import { luaList, parseLua } from './lua.js';
+import { notesPath, renderNotes } from './notes.js';
+import { books, files, kv, sidecars } from './store.js';
+
+const PROGRESS = 'metadata/progress/';
+const ANNOTATIONS = 'metadata/annotations/';
+const now = () => Math.floor(Date.now() / 1000);
+const isEpub = (path, folder) => path.startsWith(`${folder}/`) && /\.epub$/i.test(path);
+const basename = (path) => path.split(/[\\/]/).pop();
+
+export function validPosition(data, sha, time = now()) {
+  return Boolean(data) && data.schema === 1 && data.contentSHA === sha
+    && (data.source === 'KOReader' || data.source === 'iPhone')
+    && typeof data.progress === 'number' && data.progress >= 0 && data.progress <= 1
+    && typeof data.timestamp === 'number' && data.timestamp > 0 && data.timestamp <= time + 300;
+}
+
+/** Keeps the newest version of each annotation. Deleted ones stay as markers so they do not come back. */
+export function mergeAnnotations(a, b) {
+  const byId = new Map(a.map((x) => [x.id, x]));
+  for (const x of b) {
+    const mine = byId.get(x.id);
+    if (!mine || (x.updated ?? 0) > (mine.updated ?? 0)) byId.set(x.id, x);
+  }
+  return [...byId.values()].sort((x, y) => (x.fraction ?? 0) - (y.fraction ?? 0) || (x.id < y.id ? -1 : 1));
+}
+
+export class Sync extends EventTarget {
+  async load() {
+    this.account = await kv.get('account');
+    this.device = await kv.get('device');
+    if (!this.device) await kv.set('device', this.device = randomId());
+    this.remote = await kv.get('remote') ?? [];
+    this.lastSync = await kv.get('lastSync') ?? null;
+    if (this.account) this.github = new GitHub(this.account);
+    this.index();
+  }
+
+  async connect(account) {
+    this.github = new GitHub(account);
+    const info = await this.github.info();
+    if (info.permissions && !info.permissions.push) throw new Error('This token can only read. Allow Contents: Read and write.');
+    this.account = { ...account, owner: info.owner.login, repo: info.name, branch: info.default_branch };
+    this.github = new GitHub(this.account);
+    await kv.set('account', this.account);
+  }
+
+  index() {
+    this.bySha = new Map();
+    this.shaAt = new Map(this.remote.map((f) => [f.path, f.sha]));
+    for (const folder of ['archive', 'epubs']) {
+      for (const f of this.remote) {
+        if (isEpub(f.path, folder)) this.bySha.set(f.sha, { ...f, folder, rel: f.path.slice(folder.length + 1), name: basename(f.path) });
+      }
+    }
+  }
+
+  library(folder = 'epubs') {
+    return [...this.bySha.values()].filter((b) => b.folder === folder).sort((a, b) => b.name.localeCompare(a.name));
+  }
+
+  changed() { this.dispatchEvent(new Event('change')); }
+
+  /** One full pass: list, download, push what is waiting. Concurrent calls share it. */
+  refresh() {
+    this.running ??= this.pass().finally(() => { this.running = null; this.changed(); });
+    this.changed();
+    return this.running;
+  }
+
+  async pass() {
+    this.error = null;
+    try {
+      const tree = await this.github.tree();
+      this.remote = tree.filter((f) => /^(epubs|archive)\/.*\.epub$/i.test(f.path) || /^(metadata|notes)\//.test(f.path))
+        .map(({ path, sha, size }) => ({ path, sha, size }));
+      this.index();
+      await kv.set('remote', this.remote);
+      this.changed();
+      await this.pushAll();
+      await this.loadSidecars();
+      for (const book of this.library()) {
+        if (!await files.get(book.sha).then(Boolean)) { await this.download(book.sha); this.changed(); }
+      }
+      await this.tidy();
+      await kv.set('lastSync', this.lastSync = Date.now());
+    } catch (error) {
+      this.error = error;
+    }
+  }
+
+  async download(sha) {
+    const stored = await files.get(sha);
+    if (stored) return stored;
+    const data = await this.github.blob(sha);
+    if (await gitBlobSha(data) !== sha) throw new Error('The download was damaged. Try again.');
+    await files.set(sha, data);
+    return data;
+  }
+
+  /** Frees books that left the library, but never one with unsent notes or progress. */
+  async tidy() {
+    for (const sha of await files.keys()) {
+      const book = this.bySha.get(sha);
+      const local = await books.get(sha);
+      if (book?.folder === 'epubs' || local?.keep || local?.progressDirty || local?.notesDirty) continue;
+      if (!book) await files.delete(sha);
+    }
+  }
+
+  async loadSidecars() {
+    const wanted = this.remote.filter((f) => /^metadata\/[^/]+\.metadata\.lua$/.test(f.path));
+    const known = new Set(await sidecars.keys());
+    const keep = new Set(wanted.map((f) => f.sha));
+    for (const f of wanted) {
+      if (known.has(f.sha)) continue;
+      try {
+        const meta = parseLua(new TextDecoder().decode(await this.github.blob(f.sha)));
+        await sidecars.set(f.sha, {
+          path: f.path,
+          name: basename(meta.doc_path ?? ''),
+          xpointer: meta.last_xpointer ?? null,
+          progress: Math.min(1, Math.max(0, Number(meta.percent_finished) || 0)),
+          status: meta.summary?.status ?? null,
+          annotations: luaList(meta.annotations).map((a) => ({ ...a })),
+          time: await this.github.lastChange(f.path),
+        });
+      } catch (error) {
+        if (error instanceof GitHubError || error instanceof TypeError) throw error;
+        console.warn('Skipped an unreadable Kindle backup', error); // the next backup may be fine
+      }
+    }
+    for (const sha of known) if (!keep.has(sha)) await sidecars.delete(sha);
+  }
+
+  /**
+   * The Kindle's backup for a book, matched by file name as the plugin does. KOReader's own
+   * checksum is no help: it keeps the first one when a sync replaces the EPUB.
+   */
+  async sidecar(sha) {
+    const name = this.bySha.get(sha)?.name;
+    return (await sidecars.all()).filter((s) => s.name === name).sort((a, b) => b.time - a.time)[0] ?? null;
+  }
+
+  /** The newest position from any other device, newer than `since`. */
+  async latestPosition(sha, since = 0, online = navigator.onLine) {
+    let latest = null;
+    const consider = (p) => { if (p && p.timestamp > (latest?.timestamp ?? since)) latest = p; };
+    const root = `${PROGRESS}${sha}/`;
+    if (online && this.github) {
+      const tree = this.running ? null : await this.github.tree().catch(() => null);
+      const listed = tree ?? this.remote;
+      for (const f of listed) {
+        if (!f.path.startsWith(root) || !/^[\da-f-]+\.json$/i.test(f.path.slice(root.length)) || f.size > 16384) continue;
+        if (f.path === `${root}${this.device}.json`) { this.shaAt.set(f.path, f.sha); continue; }
+        try {
+          const data = JSON.parse(new TextDecoder().decode(await this.github.blob(f.sha)));
+          if (validPosition(data, sha)) consider(data);
+        } catch (error) { console.warn('Skipped a position file', error); }
+      }
+    }
+    // Plugin releases without progress sync still back up the Kindle's own position.
+    const backup = await this.sidecar(sha);
+    if (backup?.xpointer) {
+      consider({ source: 'KOReader', timestamp: backup.time, progress: backup.progress, xpointer: backup.xpointer });
+    }
+    return latest;
+  }
+
+  async book(sha) {
+    return await books.get(sha) ?? { sha, position: null, reviewed: 0, annotations: [] };
+  }
+
+  /** Changes a book's record. Calls run one after another, so no update is lost. */
+  update(sha, change) {
+    const next = (this.writes ?? Promise.resolve()).then(async () => {
+      const record = await this.book(sha);
+      const result = change(record) ?? record;
+      await books.set(sha, result);
+      return result;
+    });
+    this.writes = next.catch(() => {});
+    return next;
+  }
+
+  savePosition(sha, position) {
+    return this.update(sha, (b) => {
+      b.position = { schema: 1, source: 'iPhone', contentSHA: sha, timestamp: now(), ...position };
+      b.progressDirty = true;
+    });
+  }
+
+  saveAnnotation(sha, annotation) {
+    return this.update(sha, (b) => {
+      b.annotations = mergeAnnotations(b.annotations.filter((a) => a.id !== annotation.id),
+        [{ ...annotation, updated: Date.now() }]);
+      b.notesDirty = true;
+    });
+  }
+
+  /** Runs pushes one at a time: parallel commits to one branch reject each other. */
+  queue(job) {
+    const next = (this.pushing ?? Promise.resolve()).then(job);
+    this.pushing = next.catch(() => {});
+    return next;
+  }
+
+  async push(sha, keepalive = false) {
+    if (!this.github || !navigator.onLine) return;
+    await this.queue(async () => {
+      await this.pushPosition(sha, keepalive);
+      await this.pushAnnotations(sha);
+    });
+  }
+
+  async pushAll() {
+    for (const b of await books.all()) if (b.progressDirty || b.notesDirty) await this.push(b.sha);
+  }
+
+  /** Writes one of this app's own files, re-reading it when GitHub has a newer version. */
+  async put(path, content, message, keepalive) {
+    const text = typeof content === 'string' ? content : null;
+    if (text !== null && this.shaAt.get(path) === await gitBlobSha(text)) return;
+    try {
+      this.shaAt.set(path, await this.github.write(path, text, message, this.shaAt.get(path), keepalive));
+    } catch (error) {
+      if (error.status !== 409 && error.status !== 422) throw error;
+      const current = await this.github.read(path);
+      this.shaAt.set(path, await this.github.write(path, text, message, current?.sha, keepalive));
+    }
+  }
+
+  async pushPosition(sha, keepalive) {
+    const record = await this.book(sha);
+    if (!record.progressDirty || !record.position) return;
+    await this.put(`${PROGRESS}${sha}/${this.device}.json`, JSON.stringify(record.position), 'Save iPhone reading position', keepalive);
+    await this.update(sha, (b) => { if (b.position.timestamp === record.position.timestamp) b.progressDirty = false; });
+  }
+
+  /** Brings in highlights made on another phone or before a reinstall. */
+  async pullAnnotations(sha) {
+    const path = `${ANNOTATIONS}${sha}/iphone.json`;
+    if (!this.shaAt.has(path) || !navigator.onLine) return;
+    const file = await this.github.read(path);
+    if (!file) { this.shaAt.delete(path); return; }
+    this.shaAt.set(path, file.sha);
+    const data = JSON.parse(file.text);
+    if (data.schema !== 1 || !Array.isArray(data.annotations)) throw new Error('Unreadable iPhone notes file');
+    await this.update(sha, (b) => { b.annotations = mergeAnnotations(b.annotations, data.annotations); });
+  }
+
+  async pushAnnotations(sha) {
+    if (!(await this.book(sha)).notesDirty) return;
+    await this.pullAnnotations(sha);
+    const record = await this.book(sha);
+    const book = this.bySha.get(sha);
+    const name = book?.rel ?? record.rel;
+    if (!name) return;
+    const data = { schema: 1, source: 'iPhone', contentSHA: sha, file: basename(name), annotations: record.annotations };
+    await this.put(`${ANNOTATIONS}${sha}/iphone.json`, `${JSON.stringify(data, null, 1)}\n`, `Save iPhone highlights: ${basename(name)}`);
+    const path = notesPath(name);
+    const live = record.annotations.filter((a) => !a.deleted);
+    const markdown = renderNotes({ title: record.title, author: record.author, filename: basename(name), annotations: live })
+      ?? (this.shaAt.has(path) ? `# ${record.title || basename(name)}\n\n- **File:** ${basename(name)}\n` : null);
+    if (markdown) await this.put(path, markdown, `Update iPhone notes: ${basename(name)}`);
+    const newest = Math.max(0, ...record.annotations.map((a) => a.updated ?? 0));
+    await this.update(sha, (b) => {
+      if (Math.max(0, ...b.annotations.map((a) => a.updated ?? 0)) === newest) b.notesDirty = false;
+    });
+  }
+
+  /** Moves a finished book to archive/. The Kindle backs up its own notes before it drops its copy. */
+  async archive(sha) {
+    const book = this.bySha.get(sha);
+    if (book?.folder !== 'epubs') return;
+    await this.push(sha);
+    if ((await this.book(sha)).notesDirty) throw new Error('Your notes are not on GitHub yet');
+    await this.queue(async () => {
+      const current = (await this.github.tree()).find((f) => f.path === book.path);
+      if (current?.sha !== sha) throw new Error('This book changed on GitHub. Sync first.');
+      await this.github.move(book.path, `archive/${book.rel}`, sha, `Archive finished book ${book.rel}`);
+    });
+    await this.refresh();
+  }
+}

@@ -1,3 +1,58 @@
 # Pagefold
 
-A reader for iPhone that shares its books, reading position and notes with KOReader through GitHub.
+A reader for iPhone that shares its books, reading position and notes with KOReader through GitHub. It works with a library synced by [githubsync.koplugin](https://github.com/nhoelterhoff/githubsync.koplugin), looks and behaves like KOReader on an e-reader, and is laid out for the iPhone Duo: one page on the outer display, two pages around the fold on the inner one.
+
+## Set up
+
+1. Open the published site in Safari on the iPhone, tap **Share**, then **Add to Home Screen**. Open the app from the Home Screen. iOS keeps its data separate from Safari.
+2. Create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for only your reading repository, with **Contents: Read and write**.
+3. Paste the token in the app.
+
+The token is stored on the phone and is sent only to `api.github.com`. The page's Content Security Policy blocks every other address. The plugin's QR code sign-in is not available here, because GitHub does not allow that sign-in from a web page.
+
+## Reading
+
+| Do this | To |
+| --- | --- |
+| Tap the right three quarters, or swipe left | Go to the next page |
+| Tap the left quarter, or swipe right | Go to the previous page |
+| Tap the top or bottom edge | Open the menu |
+| Tap the top right corner | Bookmark the page |
+| Hold a word, then drag | Highlight, add a note, copy or search |
+| Hold in the bottom right corner while dragging | Continue the highlight on the next page |
+
+## What is synced
+
+| Path in the reading repository | Use |
+| --- | --- |
+| `epubs/`, `archive/` | Read. Books in `epubs/` are downloaded for offline reading. |
+| `metadata/progress/<EPUB blob SHA>/<device>.json` | Read from every device. Pagefold writes only its own file, in the plugin's format. |
+| `metadata/*.metadata.lua` | Read for the e-reader's highlights, and for its position when it does not share progress. |
+| `notes/<book>.iphone.md` | Written by Pagefold in the plugin's notes format. |
+| `metadata/annotations/<EPUB blob SHA>/iphone.json` | Written by Pagefold: its highlights with exact positions. |
+
+- **Pagefold never changes a file the e-reader writes.** The plugin replaces `notes/<book>.md` from its own highlights, so Pagefold's notes go in a file next to it.
+- **Highlights made in Pagefold do not appear on the e-reader.** The plugin only uploads notes. `iphone.json` uses KOReader's field names, so a later plugin version could import it.
+- **The newest position wins**, as in the plugin. Sharing the position back to the e-reader needs a plugin version with reading progress sync.
+- **Archiving** happens only when you choose it at the end of a book. It moves the EPUB to `archive/` in one commit, and the e-reader backs up its own notes before it removes its copy.
+- Folder names are the plugin's defaults. Changed names are not supported.
+
+## Exact positions
+
+KOReader stores positions as XPointers such as `/body/DocFragment[4]/body/p[10]/text().57`. [`xpointer.js`](app/js/xpointer.js) converts them in both directions with the same text rules as KOReader's engine. `tests/fixtures/positions.json` holds text that KOReader itself returned for a deliberately awkward EPUB, and [`make-positions.lua`](tests/make-positions.lua) rebuilds it. If a position cannot be found, for example because the EPUB changed, the app uses the saved passage, then the percentage, and then says "Resumed near".
+
+## Develop
+
+There is no build step. The site is the `app/` folder.
+
+```sh
+npm ci
+npm start               # http://127.0.0.1:8000
+npm test
+npx playwright install webkit
+BROWSER=webkit npm run test:browser
+```
+
+Every push to `main` that changes `app/` publishes to GitHub Pages. In **Settings → Pages**, set **Source** to **GitHub Actions** once.
+
+Fonts: Noto Serif and Noto Sans, under the [SIL Open Font License](app/fonts/OFL.txt).
