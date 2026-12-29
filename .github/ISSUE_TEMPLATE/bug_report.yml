@@ -1,0 +1,41 @@
+name: Bug report
+description: Something does not work as expected
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Say what you expected instead. Do not include your token or private notes.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a book
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: iPhone and iOS version
+      placeholder: iPhone Duo, inner display, iOS 27.3
+    validations:
+      required: true
+  - type: dropdown
+    id: installed
+    attributes:
+      label: How do you open Pagefold?
+      options:
+        - From the Home Screen
+        - In Safari
+        - In another browser
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: KOReader and plugin version, if sync is involved

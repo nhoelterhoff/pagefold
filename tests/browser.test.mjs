@@ -19,12 +19,14 @@ let server;
 let browser;
 let base;
 let version = 'one';
+let api = 'https://api.github.com';
 
 before(async () => {
   server = createServer((request, response) => {
     const path = new URL(request.url, 'http://x').pathname;
     try {
       let file = readFileSync(new URL(`../app${path === '/' ? '/index.html' : path}`, import.meta.url));
+      if (path === '/index.html' || path === '/' || path === '/js/github.js') file = file.toString().replaceAll('https://api.github.com', api);
       if (path === '/sw.js') file = file.toString().replace("'dev'", `'${version}'`);
       response.writeHead(200, { 'content-type': TYPES[extname(path) || '.html'] ?? 'application/octet-stream' }).end(file);
     } catch { response.writeHead(404).end(); }
@@ -35,10 +37,33 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); });
 
+/** Puts the mock on a real port. WebKit cannot intercept requests of a page that a service worker controls. */
+async function serveApi(github, t) {
+  const host = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    await github.handler({
+      request: () => ({
+        url: () => `${api}${request.url}`,
+        method: () => request.method,
+        headers: () => request.headers,
+        postDataJSON: () => JSON.parse(Buffer.concat(chunks)),
+      }),
+      abort: () => request.destroy(),
+      fulfill: ({ status, headers, contentType, body }) => response
+        .writeHead(status, { ...headers, 'access-control-allow-headers': request.headers['access-control-request-headers'] ?? '*', ...(contentType ? { 'content-type': contentType } : {}) }).end(body),
+    });
+  });
+  await new Promise((resolve) => { host.listen(0, '127.0.0.1', resolve); });
+  api = `http://127.0.0.1:${host.address().port}`;
+  t.after(() => { api = 'https://api.github.com'; host.closeAllConnections(); host.close(); });
+}
+
 async function phone(github, t, serviceWorkers = 'block') {
   const context = await browser.newContext({ viewport: OUTER, hasTouch: true, serviceWorkers });
   t.after(() => context.close());
-  await context.route('https://api.github.com/**', github.handler);
+  if (serviceWorkers === 'allow') await serveApi(github, t);
+  else await context.route('https://api.github.com/**', github.handler);
   const page = await context.newPage();
   page.on('pageerror', (error) => assert.fail(error));
   await page.goto(base);

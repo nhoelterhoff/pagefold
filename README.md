@@ -1,14 +1,24 @@
 # Pagefold
 
+[![CI](https://github.com/nhoelterhoff/pagefold/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nhoelterhoff/pagefold/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A reader for iPhone that shares its books, reading position and notes with KOReader through GitHub. It works with a library synced by [githubsync.koplugin](https://github.com/nhoelterhoff/githubsync.koplugin), looks and behaves like KOReader on an e-reader, and is laid out for the iPhone Duo: one page on the outer display, two pages around the fold on the inner one.
+
+![Two pages side by side on the inner display](docs/inner.png)
+
+![The library and one page on the outer display](docs/outer.png)
+
+**Status:** new. It is tested on Safari's engine, but not yet on a physical iPhone Duo. Pagefold is an independent project and is not part of KOReader.
 
 ## Set up
 
-1. Open the published site in Safari on the iPhone, tap **Share**, then **Add to Home Screen**. Open the app from the Home Screen. iOS keeps its data separate from Safari.
+You need a GitHub repository that the plugin already syncs with your e-reader.
+
+1. Open **[nhoelterhoff.github.io/pagefold](https://nhoelterhoff.github.io/pagefold/)** in Safari on the iPhone, tap **Share**, then **Add to Home Screen**. Open the app from the Home Screen. iOS keeps its data separate from Safari.
 2. Create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for only your reading repository, with **Contents: Read and write**.
 3. Paste the token in the app.
 
-The token is stored on the phone and is sent only to `api.github.com`. The page's Content Security Policy blocks every other address. The plugin's QR code sign-in is not available here, because GitHub does not allow that sign-in from a web page.
+The token is stored on the phone and is sent only to `api.github.com`. The page's Content Security Policy blocks every other address. [Security](SECURITY.md) explains the limits. The plugin's QR code sign-in is not available here, because GitHub does not allow that sign-in from a web page.
 
 ## Reading
 
@@ -49,18 +59,14 @@ iOS gives web apps no background sync, so Pagefold catches up whenever it is on 
 
 KOReader stores positions as XPointers such as `/body/DocFragment[4]/body/p[10]/text().57`. [`xpointer.js`](app/js/xpointer.js) converts them in both directions with the same text rules as KOReader's engine. `tests/fixtures/positions.json` holds text that KOReader itself returned for a deliberately awkward EPUB, and [`make-positions.lua`](tests/make-positions.lua) rebuilds it. If a position cannot be found, for example because the EPUB changed, the app uses the saved passage, then the percentage, and then says "Resumed near".
 
-## Develop
+## Publish your own copy
 
-There is no build step. The site is the `app/` folder.
+Fork this repository, turn on Actions in the fork, and set **Settings → Pages → Source** to **GitHub Actions**. Then run the **Publish** workflow once. After that, every push to `main` that changes `app/` publishes the site.
 
-```sh
-npm ci
-npm start               # http://127.0.0.1:8000
-npm test
-npx playwright install webkit
-BROWSER=webkit npm run test:browser
-```
+## Contribute
 
-Every push to `main` that changes `app/` publishes to GitHub Pages. In **Settings → Pages**, set **Source** to **GitHub Actions** once.
+There is no build step and no runtime dependency. [Contributing](CONTRIBUTING.md) explains how to run the app and its tests. Report security problems [privately](https://github.com/nhoelterhoff/pagefold/security/advisories/new).
 
-Fonts: Noto Serif and Noto Sans, under the [SIL Open Font License](app/fonts/OFL.txt).
+## License
+
+[MIT](LICENSE). The bundled Noto Serif and Noto Sans fonts are under the [SIL Open Font License](app/fonts/OFL.txt).

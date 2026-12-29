@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/nhoelterhoff/pagefold/security/advisories/new
+    about: Please report security issues privately.
+  - name: Problem on the e-reader
+    url: https://github.com/nhoelterhoff/githubsync.koplugin/issues
+    about: Sync on the Kindle or another KOReader device belongs to the plugin.
