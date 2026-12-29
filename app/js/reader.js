@@ -1,0 +1,653 @@
+// Lays out one section at a time in CSS columns, KOReader style: whole pages, no scrolling.
+import { resolveHref } from './epub.js';
+import { parseXPointer, resolvePath, textRuns, toXPointer } from './xpointer.js';
+
+const FONTS = {
+  serif: '"Noto Serif", Georgia, serif',
+  sans: '"Noto Sans", "Helvetica Neue", sans-serif',
+  system: 'ui-serif, "New York", Georgia, serif',
+  book: null,
+};
+
+export const DEFAULTS = {
+  font: 'serif', size: 19, line: 1.45, margin: 24, justify: true, hyphens: true, columns: 'auto',
+  night: false, gray: true, animate: false, footer: true,
+};
+
+const isBlank = (s) => /^\s*$/.test(s);
+const span = (node, from, to) => { const r = document.createRange(); r.setStart(node, from); r.setEnd(node, to); return r; };
+
+/** First visible box of a character, skipping collapsed whitespace. */
+function charRect(node, offset) {
+  for (let i = offset; i < node.length; i++) {
+    const rect = [...span(node, i, i + 1).getClientRects()].find((r) => r.width > 0 && r.height > 0);
+    if (rect) return rect;
+  }
+  const all = span(node, 0, node.length).getClientRects();
+  return all[all.length - 1] ?? null;
+}
+
+export class Reader extends EventTarget {
+  constructor(root, settings) {
+    super();
+    this.root = root;
+    this.settings = settings;
+    this.clip = root.querySelector('.clip');
+    this.flow = root.querySelector('.flow');
+    this.sheet = document.head.appendChild(document.createElement('style'));
+    this.annotations = [];
+    this.history = [];
+    this.token = 0;
+    this.resizer = new ResizeObserver(() => {
+      clearTimeout(this.resizeTimer);
+      this.resizeTimer = setTimeout(() => this.relayout(), 60);
+    });
+  }
+
+  emit(name, detail) { this.dispatchEvent(new CustomEvent(name, { detail })); }
+
+  async open(book) {
+    this.book = book;
+    this.section = -1;
+    this.history = [];
+    this.texts = await Promise.all(book.sections.map((_, i) => book.plainText(i)));
+    // A picture page still takes up room, so it counts for a little.
+    this.weights = this.texts.map((t) => Math.max(t.length, 300));
+    this.total = this.weights.reduce((a, b) => a + b, 0);
+    this.layouts = new Map();
+    this.estimates = [];
+    this.counts = [];
+    this.cache = new Map();
+    this.resizer.observe(this.root);
+  }
+
+  close() {
+    this.token++;
+    this.resizer.disconnect();
+    clearTimeout(this.resizeTimer);
+    this.flow.replaceChildren();
+    this.sheet.textContent = '';
+    this.paintHighlights([]);
+    this.book?.close();
+    this.book = null;
+  }
+
+  weightBefore(section) { return this.weights.slice(0, section).reduce((a, b) => a + b, 0); }
+
+  // ---- layout ------------------------------------------------------------------------------
+
+  /** Page geometry. The gap between two pages is centred on the fold. */
+  measure() {
+    const width = this.root.clientWidth;
+    const height = this.root.clientHeight;
+    const css = getComputedStyle(this.root);
+    const inset = (side) => parseFloat(css.getPropertyValue(`padding-${side}`)) || 0;
+    const { margin, columns } = this.settings;
+    const segments = window.viewport?.segments ?? [];
+    const upright = segments.length === 2 && Math.abs(segments[0].top - segments[1].top) < 1;
+    const two = columns === '2' || (columns === 'auto' && (upright || (width >= 640 && width > height * 1.1)));
+    let left = Math.max(margin, inset('left') + 8);
+    let right = Math.max(margin, inset('right') + 8);
+    let gap = margin * 2;
+    if (two) {
+      // Both pages are equally wide, so the middle of the gap is the middle of the screen.
+      left = right = Math.max(left, right);
+      const fold = upright ? segments[1].left - segments[0].right : 0;
+      gap = Math.max(gap, 48, fold + 32);
+    }
+    const page = Math.floor((width - left - right - (two ? gap : 0)) / (two ? 2 : 1));
+    return {
+      cols: two ? 2 : 1, page, gap, left, top: inset('top'),
+      height: Math.floor(height - inset('top') - inset('bottom')),
+      width: two ? page * 2 + gap : page,
+    };
+  }
+
+  applyLayout() {
+    const g = this.geometry = this.measure();
+    const s = this.settings;
+    Object.assign(this.clip.style, { left: `${g.left}px`, top: `${g.top}px`, width: `${g.width}px`, height: `${g.height}px` });
+    const font = FONTS[s.font];
+    this.flow.lang = this.book.language || 'en';
+    this.flow.className = `flow bk${s.gray ? ' gray' : ''}${s.justify ? ' justify' : ''}${s.hyphens ? ' hyphens' : ''}${font ? ' font' : ''}`;
+    const vars = {
+      '--page': `${g.page}px`, '--gap': `${g.gap}px`, '--height': `${g.height}px`, '--size': `${s.size}px`, '--line': s.line, '--font': font ?? 'serif',
+    };
+    for (const [k, v] of Object.entries(vars)) this.flow.style.setProperty(k, v);
+    this.flow.style.width = `${g.width}px`;
+    this.root.classList.toggle('two', g.cols === 2);
+  }
+
+  /** Page counts per layout, so folding back shows the same numbers at once. */
+  useCounts() {
+    const { font, size, line, justify, hyphens } = this.settings;
+    const key = JSON.stringify([this.geometry, font, size, line, justify, hyphens]);
+    if (!this.layouts.has(key)) this.layouts.set(key, []);
+    this.counts = this.layouts.get(key);
+  }
+
+  prepare(index) {
+    if (!this.cache.has(index)) {
+      this.cache.set(index, this.book.section(index));
+      for (const key of this.cache.keys()) if (Math.abs(key - index) > 2) this.cache.delete(key);
+    }
+    return this.cache.get(index);
+  }
+
+  async show(index) {
+    if (index === this.section) return true;
+    const token = ++this.token;
+    const { html, rules, globals } = await this.prepare(index);
+    if (token !== this.token) return false;
+    this.flow.style.visibility = 'hidden';
+    this.sheet.textContent = `${globals}\n@scope (.flow.bk) {\n${rules}\n}`;
+    const copy = document.importNode(html, true);
+    this.flow.replaceChildren(copy);
+    this.body = [...copy.children].find((e) => e.localName === 'body') ?? copy;
+    this.section = index;
+    this.applyLayout();
+    this.useCounts();
+    const images = [...this.flow.querySelectorAll('img')];
+    await Promise.race([
+      Promise.all([document.fonts.ready, ...images.map((i) => (i.src ? i.decode().catch(() => {}) : null))]),
+      new Promise((resolve) => { setTimeout(resolve, 4000); }),
+    ]);
+    if (token !== this.token) return false;
+    this.layout();
+    this.flow.style.visibility = '';
+    if (index + 1 < this.book.sections.length) this.prepare(index + 1).catch(() => {});
+    return true;
+  }
+
+  /** Lists what is on the pages, in reading order. */
+  layout() {
+    this.page = this.page ?? 0;
+    this.origin = this.flow.getBoundingClientRect().left;
+    this.leaves = [];
+    const walker = document.createTreeWalker(this.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    let chars = 0;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.nodeType === 1) {
+        if (!/^(img|svg)$/.test(node.localName)) continue;
+        const rect = node.getClientRects()[0];
+        if (rect?.width) this.leaves.push({ node, chars, first: this.columnOf(rect), last: this.columnOf(rect) });
+        continue;
+      }
+      if (isBlank(node.data) || node.parentElement.closest('svg')) continue;
+      const rects = [...span(node, 0, node.length).getClientRects()].filter((r) => r.width > 0);
+      if (rects.length) {
+        this.leaves.push({ node, chars, first: this.columnOf(rects[0]), last: this.columnOf(rects.at(-1)) });
+      }
+      chars += node.data.replace(/\s+/g, ' ').length;
+    }
+    this.chars = Math.max(1, chars);
+    const columns = Math.max(1, ...this.leaves.map((l) => l.last + 1));
+    this.counts[this.section] = columns;
+    this.pages = Math.ceil(columns / this.geometry.cols);
+  }
+
+  columnOf(rect) {
+    const { page, gap } = this.geometry;
+    return Math.max(0, Math.floor((rect.left - this.flow.getBoundingClientRect().left + gap / 2) / (page + gap)));
+  }
+
+  async relayout() {
+    if (!this.book || this.section < 0 || !this.root.clientWidth) return;
+    const g = this.measure();
+    if (JSON.stringify(g) === JSON.stringify(this.geometry) && !this.stale) return;
+    this.stale = false;
+    const before = this.counts;
+    const mine = before[this.section];
+    this.applyLayout();
+    this.useCounts();
+    this.layout();
+    if (before !== this.counts) {
+      // Until the new layout is counted, scale the old page counts instead of guessing.
+      const ratio = this.counts[this.section] / mine;
+      this.estimates = before.map((n) => Math.max(1, Math.round(n * ratio)));
+    }
+    // The anchor is only set by turning a page, so folding back and forth never drifts.
+    this.turnTo(this.anchor ? this.pageOf(this.anchor) : 0, true);
+    this.countPages();
+  }
+
+  restyle() { this.stale = true; return this.relayout(); }
+
+  turnTo(page, keepAnchor = false) {
+    const { page: width, gap, cols } = this.geometry;
+    this.page = Math.min(Math.max(0, page), this.pages - 1);
+    this.flow.style.transition = this.settings.animate && !keepAnchor ? 'transform .18s ease-out' : 'none';
+    this.flow.style.transform = `translate3d(${-this.page * cols * (width + gap)}px,0,0)`;
+    if (!keepAnchor) this.anchor = this.firstOn(this.page);
+    this.paint();
+    this.emit('page', this.location());
+  }
+
+  pageOf({ node, offset }) {
+    const rect = node.nodeType === 3 ? charRect(node, Math.min(offset, node.length - 1))
+      : node.getClientRects()[0] ?? node.getBoundingClientRect();
+    return rect ? Math.floor(this.columnOf(rect) / this.geometry.cols) : 0;
+  }
+
+  /** First thing on a page: { node, offset }. */
+  firstOn(page) {
+    const column = page * this.geometry.cols;
+    const leaf = this.leaves.find((l) => l.last >= column) ?? this.leaves.at(-1);
+    if (!leaf) return { node: this.body, offset: 0 };
+    if (leaf.node.nodeType === 1 || leaf.first >= column) {
+      const lead = leaf.node.nodeType === 3 ? /^\s*/.exec(leaf.node.data)[0].length : 0;
+      return { node: leaf.node, offset: lead };
+    }
+    let low = 0;
+    let high = leaf.node.length - 1;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      const rect = charRect(leaf.node, middle);
+      if (rect && this.columnOf(rect) >= column) high = middle; else low = middle + 1;
+    }
+    return { node: leaf.node, offset: low };
+  }
+
+  charsAt({ node, offset }) {
+    const leaf = this.leaves.find((l) => l.node === node);
+    if (!leaf) return 0;
+    return leaf.chars + (node.nodeType === 3 ? node.data.slice(0, offset).replace(/\s+/g, ' ').length : 0);
+  }
+
+  fractionOf(point) {
+    const inside = Math.min(1, this.charsAt(point) / this.chars);
+    return (this.weightBefore(this.section) + inside * this.weights[this.section]) / this.total;
+  }
+
+  // ---- where are we ------------------------------------------------------------------------
+
+  location() {
+    const lastPage = this.page >= this.pages - 1;
+    const atEnd = lastPage && this.section === this.book.sections.length - 1;
+    const end = lastPage ? 1 : this.charsAt(this.firstOn(this.page + 1)) / this.chars;
+    // Like KOReader: the share of the book read once this page is done.
+    const progress = atEnd ? 1 : (this.weightBefore(this.section) + end * this.weights[this.section]) / this.total;
+    const estimate = (i) => this.counts[i] ?? this.estimates[i] ?? Math.max(1, Math.round(this.weights[i] * this.density()));
+    const sum = (n) => { let t = 0; for (let i = 0; i < n; i++) t += estimate(i); return t; };
+    const number = sum(this.section) + this.page * this.geometry.cols + 1;
+    return {
+      section: this.section, page: number, pages: sum(this.weights.length), exact: this.weights.every((_, i) => this.counts[i]),
+      cols: this.geometry.cols, progress: Math.min(1, progress), atEnd, atStart: this.section === 0 && this.page === 0,
+      left: this.counts[this.section] - this.page * this.geometry.cols - this.geometry.cols, chapter: this.chapter(),
+    };
+  }
+
+  density() {
+    let pages = 0;
+    let weight = 0;
+    this.counts.forEach((n, i) => { pages += n; weight += this.weights[i]; });
+    return weight ? pages / weight : 1 / 900;
+  }
+
+  /** Position record fields for the plugin: XPointer, fraction and a passage to search for. */
+  position() {
+    const at = this.anchor;
+    const xpointer = at && toXPointer(this.body, this.section, this.book.sections.length, at.node, at.offset);
+    const out = { progress: this.location().progress };
+    if (xpointer && xpointer.length <= 2048) out.xpointer = xpointer;
+    if (at?.node.nodeType === 3) {
+      const words = at.node.data.slice(at.offset).replace(/\s+/g, ' ').trim();
+      let passage = words.slice(0, 120);
+      if (words.length > 120) passage = passage.replace(/\s\S*$/, '');
+      const bytes = new TextEncoder().encode(passage).length;
+      if (bytes >= 24 && bytes <= 288) out.passage = passage;
+    }
+    return out;
+  }
+
+  chapter(section = this.section, page = this.page) {
+    let label = '';
+    for (const entry of this.book.toc) {
+      if (entry.section > section) break;
+      if (entry.section === section && section === this.section && entry.fragment) {
+        const target = this.byId(entry.fragment);
+        if (target && this.pageOf({ node: target, offset: 0 }) > page) break;
+      }
+      label = entry.label;
+    }
+    return label;
+  }
+
+  byId(id) { return id ? this.body.querySelector(`[id="${CSS.escape(id)}"], a[name="${CSS.escape(id)}"]`) : null; }
+
+  /** Lays out the other sections out of sight to get real page numbers. */
+  async countPages() {
+    const run = this.counting = {};
+    if (this.total > 2_500_000) return;
+    await new Promise((resolve) => { setTimeout(resolve, 600); });
+    for (let i = 0; i < this.weights.length; i++) {
+      if (this.counts[i]) continue;
+      if (run !== this.counting || !this.book) return;
+      const { html, rules, globals } = await this.book.section(i).catch(() => ({}));
+      if (run !== this.counting || !this.book) return;
+      if (!html) { this.counts[i] = 1; continue; }
+      const box = this.flow.cloneNode(false);
+      box.classList.add('measuring');
+      box.style.transform = '';
+      const style = document.createElement('style');
+      style.textContent = `${globals}\n@scope (.flow.measuring) {\n${rules}\n}`;
+      box.append(document.importNode(html, true));
+      this.clip.append(style, box);
+      await Promise.all([...box.querySelectorAll('img')].map((img) => (img.src ? img.decode().catch(() => {}) : null)));
+      if (run === this.counting && this.book && !this.counts[i]) {
+        const { page, gap } = this.geometry;
+        this.counts[i] = Math.max(1, Math.round((box.scrollWidth + gap) / (page + gap)));
+      }
+      style.remove();
+      box.remove();
+      await new Promise((resolve) => { setTimeout(resolve, 20); });
+    }
+    if (run === this.counting && this.book) this.emit('counted', this.location());
+  }
+
+  // ---- moving ------------------------------------------------------------------------------
+
+  async next() {
+    if (this.busy) return;
+    if (this.page < this.pages - 1) this.turnTo(this.page + 1);
+    else if (this.section < this.book.sections.length - 1) await this.jump(this.section + 1, () => 0);
+    else this.emit('end');
+  }
+
+  async previous() {
+    if (this.busy) return;
+    if (this.page > 0) this.turnTo(this.page - 1);
+    else if (this.section > 0) await this.jump(this.section - 1, () => this.pages - 1);
+  }
+
+  /** Shows a section, then the page `find` picks. `at` keeps an exact anchor. */
+  async jump(section, find, at) {
+    this.busy = true;
+    try {
+      if (!await this.show(section)) return false;
+      const point = at?.();
+      this.turnTo(point ? this.pageOf(point) : find());
+      if (point) this.anchor = point;
+      return true;
+    } finally { this.busy = false; }
+  }
+
+  remember() {
+    const position = this.section >= 0 && this.position();
+    if (position) this.history = [...this.history.slice(-30), position];
+    this.emit('history');
+  }
+
+  async back() {
+    const position = this.history.pop();
+    if (position) await this.goTo(position);
+    this.emit('history');
+  }
+
+  /**
+   * Goes to a saved position: XPointer, then the passage, then the percentage.
+   * Returns which one worked, so the app can say when it is only approximate.
+   */
+  async goTo({ xpointer, passage, progress }) {
+    const parsed = parseXPointer(xpointer);
+    if (parsed && parsed.section < this.book.sections.length) {
+      let found;
+      const done = await this.jump(parsed.section, () => 0, () => (found = resolvePath(this.body, parsed.path)));
+      if (found) return 'exact';
+      if (!done) return null;
+    }
+    const hit = passage && this.find(passage, 2);
+    if (hit?.length === 1) {
+      await this.goToMatch(hit[0]);
+      return 'exact';
+    }
+    await this.goToFraction(progress ?? 0);
+    return 'approximate';
+  }
+
+  async goToFraction(fraction) {
+    const target = Math.min(Math.max(fraction, 0), 1) * this.total;
+    let section = 0;
+    let before = 0;
+    while (section < this.weights.length - 1 && before + this.weights[section] < target) before += this.weights[section++];
+    const inside = (target - before) / this.weights[section];
+    await this.jump(section, () => {
+      const chars = inside * this.chars;
+      for (let page = 0; page < this.pages - 1; page++) {
+        if (this.charsAt(this.firstOn(page + 1)) >= chars) return page;
+      }
+      return this.pages - 1;
+    });
+  }
+
+  async goToEntry({ section, fragment }) {
+    await this.jump(section, () => 0, () => {
+      const target = this.byId(fragment);
+      return target && { node: target, offset: 0 };
+    });
+  }
+
+  async follow(link) {
+    const href = link.dataset.href;
+    const target = href && resolveHref(this.book.sections[this.section].path, href);
+    if (!target) { if (/^(https?|mailto):/i.test(href ?? '')) this.emit('external', href); return; }
+    const section = this.book.sectionOf.get(target.path);
+    if (section === undefined) return;
+    this.remember();
+    await this.goToEntry({ section, fragment: target.fragment });
+  }
+
+  // ---- search ------------------------------------------------------------------------------
+
+  find(query, limit = 200) {
+    const needle = query.replace(/\s+/g, ' ').trim().toLowerCase();
+    const hits = [];
+    if (!needle) return hits;
+    this.texts.forEach((text, section) => {
+      const lower = text.toLowerCase();
+      let at = lower.indexOf(needle);
+      for (let nth = 0; at >= 0 && hits.length < limit; nth++) {
+        hits.push({ section, nth, needle, before: text.slice(Math.max(0, at - 40), at), match: text.slice(at, at + needle.length), after: text.slice(at + needle.length, at + needle.length + 60) });
+        at = lower.indexOf(needle, at + needle.length);
+      }
+    });
+    return hits;
+  }
+
+  /** The displayed section's text with a map back to its nodes. */
+  textMap() {
+    let text = '';
+    const map = [];
+    const walker = document.createTreeWalker(this.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (/^(script|style)$/.test(node.parentElement.localName)) continue;
+      for (let i = 0; i < node.length; i++) {
+        const c = node.data[i];
+        if (/\s/.test(c)) { if (!text || text.endsWith(' ')) continue; text += ' '; } else text += c;
+        map.push([node, i]);
+      }
+    }
+    return { text, map };
+  }
+
+  locate(needle, nth = 0) {
+    const { text, map } = this.textMap();
+    const lower = text.toLowerCase();
+    const wanted = needle.replace(/\s+/g, ' ').trim().toLowerCase();
+    let at = lower.indexOf(wanted);
+    for (let i = 0; i < nth && at >= 0; i++) at = lower.indexOf(wanted, at + wanted.length);
+    if (at < 0 || !wanted) return null;
+    const [startNode, start] = map[at];
+    const [endNode, end] = map[Math.min(at + wanted.length, map.length) - 1];
+    const range = document.createRange();
+    range.setStart(startNode, start);
+    range.setEnd(endNode, end + 1);
+    return range;
+  }
+
+  async goToMatch(hit) {
+    let range;
+    await this.jump(hit.section, () => 0, () => {
+      range = this.locate(hit.needle, hit.nth);
+      return range && { node: range.startContainer, offset: range.startOffset };
+    });
+    this.mark('found', range ? [range] : []);
+  }
+
+  // ---- highlights --------------------------------------------------------------------------
+
+  setAnnotations(annotations) { this.annotations = annotations; if (this.section >= 0) this.paint(); }
+
+  rangeOf(annotation) {
+    const from = parseXPointer(annotation.pos0);
+    const to = parseXPointer(annotation.pos1);
+    if (!from || !to || from.section !== this.section) return null;
+    const start = resolvePath(this.body, from.path);
+    const end = to.section === this.section ? resolvePath(this.body, to.path) : null;
+    if (start && end) {
+      const range = document.createRange();
+      try {
+        range.setStart(start.node, start.offset);
+        range.setEnd(end.node, end.offset);
+        const bare = (t) => t.replace(/\s+/g, '');
+        // The EPUB may have been replaced since, so trust the position only if the words match.
+        if (!range.collapsed && (!annotation.text || bare(this.textOf(range)) === bare(annotation.text))) return range;
+      } catch { /* fall through to the text */ }
+    }
+    return annotation.text ? this.locate(annotation.text) : null;
+  }
+
+  paint() {
+    if (this.painted?.section !== this.body || this.painted.list !== this.annotations) {
+      const list = this.annotations.filter((a) => a.pos0 && !a.deleted && parseXPointer(a.pos0)?.section === this.section);
+      this.ranges = list.map((annotation) => ({ annotation, range: this.rangeOf(annotation) })).filter((r) => r.range);
+      this.painted = { section: this.body, list: this.annotations };
+      this.paintHighlights(this.ranges);
+      this.mark('found', []);
+    }
+  }
+
+  paintHighlights(ranges) {
+    this.mark('highlight', ranges.map((r) => r.range));
+    this.mark('noted', ranges.filter((r) => r.annotation.note).map((r) => r.range));
+  }
+
+  mark(name, ranges) {
+    if (!globalThis.CSS?.highlights) return;
+    if (ranges.length) CSS.highlights.set(name, new Highlight(...ranges));
+    else CSS.highlights.delete(name);
+  }
+
+  annotationAt(x, y) {
+    return this.ranges?.find(({ range }) => [...range.getClientRects()]
+      .some((r) => x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 4 && y <= r.bottom + 4))?.annotation;
+  }
+
+  /** Character under a point on the page: { node, offset }. */
+  hit(x, y, reach = 40) {
+    const first = this.page * this.geometry.cols;
+    const last = first + this.geometry.cols - 1;
+    let best = null;
+    for (const leaf of this.leaves) {
+      if (leaf.node.nodeType !== 3 || leaf.last < first || leaf.first > last) continue;
+      for (const r of span(leaf.node, 0, leaf.node.length).getClientRects()) {
+        const dx = Math.max(r.left - x, 0, x - r.right);
+        const dy = Math.max(r.top - y, 0, y - r.bottom);
+        const distance = dx + dy * 3;
+        if (distance <= (best?.distance ?? reach)) best = { distance, node: leaf.node, rect: r };
+      }
+    }
+    if (!best) return null;
+    let choice = null;
+    for (let i = 0; i < best.node.length; i++) {
+      for (const r of span(best.node, i, i + 1).getClientRects()) {
+        if (!r.width || Math.abs(r.top + r.height / 2 - best.rect.top - best.rect.height / 2) > best.rect.height / 2) continue;
+        if (Math.abs(r.left - best.rect.left) > best.rect.width + 1) continue;
+        const d = Math.max(r.left - x, 0, x - r.right);
+        if (!choice || d < choice.d) choice = { d, offset: i };
+      }
+    }
+    return choice && { node: best.node, offset: choice.offset };
+  }
+
+  word({ node, offset }) {
+    const isWord = (c) => /[\p{L}\p{N}\p{M}'’-]/u.test(c ?? '');
+    let from = offset;
+    let to = offset + 1;
+    if (isWord(node.data[offset])) {
+      while (from > 0 && isWord(node.data[from - 1])) from--;
+      while (to < node.length && isWord(node.data[to])) to++;
+    }
+    return span(node, from, to);
+  }
+
+  startSelection(x, y) {
+    const point = this.hit(x, y);
+    if (!point) return false;
+    this.pivot = this.word(point);
+    this.selection = this.pivot.cloneRange();
+    this.mark('selection', [this.selection]);
+    return true;
+  }
+
+  extendSelection(x, y) {
+    const point = this.hit(x, y, 400);
+    if (!point) return;
+    const word = this.word(point);
+    const range = this.pivot.cloneRange();
+    if (word.compareBoundaryPoints(Range.START_TO_START, range) < 0) range.setStart(word.startContainer, word.startOffset);
+    if (word.compareBoundaryPoints(Range.END_TO_END, range) > 0) range.setEnd(word.endContainer, word.endOffset);
+    this.selection = range;
+    this.mark('selection', [range]);
+  }
+
+  clearSelection() { this.selection = null; this.pivot = null; this.mark('selection', []); }
+
+  textOf(range) {
+    const { map, text } = this.textMap();
+    const inside = map.map(([node, i], at) => (range.isPointInRange(node, i)
+      && !(node === range.endContainer && i >= range.endOffset) ? text[at] : '')).join('');
+    return inside.trim();
+  }
+
+  /** The selection as a KOReader annotation. */
+  annotate(range = this.selection) {
+    const sections = this.book.sections.length;
+    const point = (node, offset) => toXPointer(this.body, this.section, sections, node, offset);
+    const pos0 = point(range.startContainer, range.startOffset);
+    const runs = textRuns(range.endContainer.parentElement);
+    const pos1 = runs.some((r) => r.node === range.endContainer) ? point(range.endContainer, range.endOffset) : null;
+    const start = { node: range.startContainer, offset: range.startOffset };
+    if (!pos0 || !pos1) return null;
+    return {
+      page: pos0, pos0, pos1, text: this.textOf(range), chapter: this.chapter(this.section, this.pageOf(start)),
+      pageno: this.pageNumber(start), fraction: this.fractionOf(start), drawer: 'lighten', color: 'gray',
+    };
+  }
+
+  pageNumber(point) {
+    const { page, pages: _, cols } = this.location();
+    return page + (this.pageOf(point) - this.page) * cols + (this.columnOf(charRect(point.node, point.offset)) % cols);
+  }
+
+  bookmark() {
+    const at = this.anchor;
+    const xpointer = toXPointer(this.body, this.section, this.book.sections.length, at.node, at.offset);
+    const chapter = this.chapter();
+    return xpointer && {
+      page: xpointer, text: chapter ? `in ${chapter}` : '', chapter, pageno: this.location().page, fraction: this.fractionOf(at),
+    };
+  }
+
+  /** Bookmarks whose position is on the current page. */
+  bookmarksHere() {
+    return this.annotations.filter((a) => {
+      if (a.pos0 || a.deleted) return false;
+      const parsed = parseXPointer(a.page);
+      const point = parsed?.section === this.section && resolvePath(this.body, parsed.path);
+      return point && this.pageOf(point) === this.page;
+    });
+  }
+}
