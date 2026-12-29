@@ -1,4 +1,5 @@
 // Lays out one section at a time in CSS columns, KOReader style: whole pages, no scrolling.
+import { foldAt } from './screen.js';
 import { resolveHref } from './epub.js';
 import { parseXPointer, resolvePath, textRuns, toXPointer } from './xpointer.js';
 
@@ -10,9 +11,11 @@ const FONTS = {
 };
 
 export const DEFAULTS = {
-  font: 'serif', size: 19, line: 1.45, margin: 24, justify: true, hyphens: true, columns: 'auto',
-  night: false, warm: 'off', warmth: 2, gray: true, animate: false, footer: true,
+  font: 'serif', size: 19, line: 1.45, margin: 24, align: 'auto', hyphens: true, columns: 'auto',
+  night: false, warm: 'off', warmth: 2, bright: 100, gray: true, animate: false, footer: true,
 };
+
+const CHARACTER = 0.47; // average width of a character, as a share of the text size
 
 const isBlank = (s) => /^\s*$/.test(s);
 const span = (node, from, to) => { const r = document.createRange(); r.setStart(node, from); r.setEnd(node, to); return r; };
@@ -96,13 +99,22 @@ export class Reader extends EventTarget {
     const strip = inset('right') >= 60; // empty enough to be the margin
     let right = strip ? inset('right') + 6 : Math.max(margin, inset('right') + 8);
     let gap = margin * 2;
-    if (two) {
-      // Equal margins put the middle of the gap on the fold. Beside the strip, wider pages are worth more.
-      if (!strip || upright) left = right = Math.max(left, right);
-      const fold = upright ? segments[1].left - segments[0].right : 0;
-      gap = Math.max(gap, 48, fold + 32);
+    let page;
+    const fold = two && (upright ? (segments[0].right + segments[1].left) / 2 : foldAt());
+    if (fold) {
+      // The gutter lies on the fold, so no line of text starts or ends in the crease.
+      gap = Math.max(40, Math.min(gap, 48), upright ? segments[1].left - segments[0].right + 32 : 0);
+      page = Math.floor(Math.min(fold - left, width - right - fold) - gap / 2);
+      left = Math.round(fold - gap / 2 - page);
+    } else if (two) {
+      // Equal margins put the gap in the middle.
+      if (!strip) left = right = Math.max(left, right);
+      gap = Math.max(gap, 48);
     }
-    const page = Math.floor((width - left - right - (two ? gap : 0)) / (two ? 2 : 1));
+    page ??= Math.floor((width - left - right - (two ? gap : 0)) / (two ? 2 : 1));
+    // Beyond about 75 characters the eye loses the start of the next line.
+    const widest = Math.round(this.settings.size * CHARACTER * 75);
+    if (!two && page > widest) { left += Math.floor((page - widest) / 2); page = widest; }
     return {
       cols: two ? 2 : 1, page, gap, left, top: inset('top'),
       height: Math.floor(height - inset('top') - inset('bottom')),
@@ -116,7 +128,7 @@ export class Reader extends EventTarget {
     Object.assign(this.clip.style, { left: `${g.left}px`, top: `${g.top}px`, width: `${g.width}px`, height: `${g.height}px` });
     const font = FONTS[s.font];
     this.flow.lang = this.book.language || 'en';
-    this.flow.className = `flow bk${s.gray ? ' gray' : ''}${s.justify ? ' justify' : ''}${s.hyphens ? ' hyphens' : ''}${font ? ' font' : ''}`;
+    this.flow.className = `flow bk${s.gray ? ' gray' : ''}${s.align === 'justify' || (s.align === 'auto' && g.page / (s.size * CHARACTER) >= 45) ? ' justify' : ''}${s.hyphens ? ' hyphens' : ''}${font ? ' font' : ''}`;
     const vars = {
       '--page': `${g.page}px`, '--gap': `${g.gap}px`, '--height': `${g.height}px`, '--size': `${s.size}px`, '--line': s.line, '--font': font ?? 'serif',
     };
@@ -127,8 +139,8 @@ export class Reader extends EventTarget {
 
   /** Page counts per layout, so folding back shows the same numbers at once. */
   useCounts() {
-    const { font, size, line, justify, hyphens } = this.settings;
-    const key = JSON.stringify([this.geometry, font, size, line, justify, hyphens]);
+    const { font, size, line, align, hyphens } = this.settings;
+    const key = JSON.stringify([this.geometry, font, size, line, align, hyphens]);
     if (!this.layouts.has(key)) this.layouts.set(key, []);
     this.counts = this.layouts.get(key);
   }
@@ -284,6 +296,7 @@ export class Reader extends EventTarget {
       section: this.section, page: number, pages: sum(this.weights.length), exact: this.weights.every((_, i) => this.counts[i]),
       cols: this.geometry.cols, progress: Math.min(1, progress), atEnd, atStart: this.section === 0 && this.page === 0,
       left: this.counts[this.section] - this.page * this.geometry.cols - this.geometry.cols, chapter: this.chapter(),
+      unread: this.chars - this.charsAt(this.firstOn(this.page)), shown: end * this.chars - this.charsAt(this.firstOn(this.page)),
     };
   }
 

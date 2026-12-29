@@ -221,7 +221,7 @@ function showGuide() {
   message.hidden = true;
   const close = () => { closeLayer(); message.hidden = !waiting; kv.set('guided', true); };
   layer.replaceChildren(h('div', { class: 'guide', role: 'dialog', 'aria-label': 'How to read', onclick: close },
-    h('div', { class: 'zone menu' }, h('strong', {}, 'Menu'), h('small', {}, 'Tap the top or bottom edge')),
+    h('div', { class: 'zone menu' }, h('strong', {}, 'Menu'), h('small', {}, 'Tap the top or bottom edge'), h('small', {}, 'Slide along the left edge for brightness, the right for warmth')),
     h('div', { class: 'zone corner' }, glyph('place'), h('small', {}, 'Bookmark')),
     h('div', { class: 'zone previous' }, glyph('back'), h('small', {}, 'Back')),
     h('div', { class: 'zone forward' }, glyph('next'), h('strong', {}, 'Next page'), h('small', {}, 'Tap here, or swipe'),
@@ -320,13 +320,14 @@ function onPage(place) {
 }
 
 function renderStatus(place) {
+  if (!shownAt) { shownAt = Date.now(); shownChars = place.shown; }
   const about = place.exact ? '' : '~';
   const pages = place.cols === 2 ? `${place.page}–${Math.min(place.page + 1, place.pages)}` : place.page;
   const ticks = reader.weights.map((_, i) => reader.weightBefore(i) / reader.total).slice(1, 80);
   $('.status').replaceChildren(
     h('div', { class: 'bar' }, h('i', { style: `width:${place.progress * 100}%` }), ticks.map((t) => h('b', { style: `left:${t * 100}%` }))),
     h('div', { class: 'text' }, h('span', {}, `${about}${pages} / ${place.pages}`), h('span', {}, percent(place.progress)),
-      h('span', {}, `⇒ ${Math.max(0, place.left)}`), h('span', { class: 'chapter' }, place.chapter)),
+      h('span', {}, `⇒ ${Math.max(0, place.left)}`), h('span', {}, timeLeft(place)), h('span', { class: 'chapter' }, place.chapter)),
   );
   const marked = reader.bookmarksHere().length > 0;
   $('.ribbon').classList.toggle('on', marked);
@@ -341,12 +342,14 @@ function readerRail(place, pages, marked) {
     icon('more', 'Menu', showMenu),
     h('button', { class: 'progress', 'aria-label': 'Next page', onclick: () => turn(1) }, settings.footer ? [
       h('span', { class: 'track' }, h('span', { class: 'bar' }, h('i', { style: `height:${place.progress * 100}%` })), h('span', { class: 'chapter' }, place.chapter)),
-      h('strong', {}, percent(place.progress)), h('small', {}, `${place.exact ? '' : '~'}${pages}`), h('small', {}, `of ${place.pages}`)] : null),
+      h('strong', {}, percent(place.progress)), h('small', {}, `${place.exact ? '' : '~'}${pages}`), h('small', {}, `of ${place.pages}`), timeLeft(place) && h('small', { class: 'time', 'aria-label': `${timeLeft(place)} left in this chapter` }, timeLeft(place))] : null),
     icon('place', 'Bookmark this page', toggleBookmark, { 'aria-pressed': String(marked) }));
 }
 
 async function turn(direction) {
   moved = true;
+  if (direction > 0) measurePace();
+  keepAwake();
   await (direction > 0 ? reader.next() : reader.previous());
 }
 
@@ -362,19 +365,44 @@ function finished() {
   ]);
 }
 
+// How fast this person reads, in characters a minute. Measured from page turns and kept on the phone.
+let pace = { rate: 0, pages: 0 };
+let shownAt = 0;
+let shownChars = 0;
+
+function measurePace() {
+  const minutes = (Date.now() - shownAt) / 60_000;
+  const rate = shownChars / minutes;
+  // Skimming, breaks and near-empty pages say nothing about reading.
+  if (shownAt && shownChars > 150 && rate > 200 && rate < 4000) {
+    pace = { rate: pace.pages ? pace.rate * 0.85 + rate * 0.15 : rate, pages: pace.pages + 1 };
+    kv.set('pace', pace);
+  }
+  shownAt = 0;
+}
+
+const timeLeft = (place) => (pace.pages >= 5 && place.unread > 0 ? `${Math.max(1, Math.round(place.unread / pace.rate))} min` : '');
+
 let wakeLock;
+let sleepTimer;
+/** The screen stays on while someone reads: until ten minutes after the last page turn. */
 async function keepAwake() {
+  clearTimeout(sleepTimer);
+  sleepTimer = setTimeout(() => { wakeLock?.release().catch(() => {}); wakeLock = null; }, 600_000);
+  if (wakeLock && !wakeLock.released) return;
   if (!current || document.hidden) return;
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { wakeLock = null; }
 }
 
 // ---- reading menus -------------------------------------------------------------------------
 
+const LIGHT = ['night', 'warm', 'warmth', 'bright'];
+
 async function change(key, value) {
   settings = { ...settings, [key]: value };
-  await kv.set('settings', settings);
   applySettings();
-  if (current) {
+  await kv.set('settings', settings);
+  if (current && !LIGHT.includes(key)) {
     reader.settings = settings;
     await reader.restyle();
   }
@@ -389,11 +417,15 @@ function applySettings() {
 // Each colour is what is left of white. The strongest keeps about a sixth of the blue.
 const WARMTH = { 1: [255, 226, 190], 2: [255, 196, 137], 3: [255, 147, 41] };
 
-function showWarmth() {
+function warmNow() {
   const hour = new Date().getHours();
-  const on = settings.warm === 'always' || (settings.warm === 'evening' && (hour >= 20 || hour < 7));
-  const light = on ? WARMTH[settings.warmth] : [255, 255, 255];
-  $('#warm').hidden = !on;
+  return settings.warm === 'always' || (settings.warm === 'evening' && (hour >= 20 || hour < 7));
+}
+
+function showWarmth() {
+  const on = warmNow();
+  const light = (on ? WARMTH[settings.warmth] : [255, 255, 255]).map((c) => Math.round((c * settings.bright) / 100));
+  $('#warm').hidden = !on && settings.bright === 100;
   $('#warm').style.background = `rgb(${light})`;
   // What iOS paints around the page is not under the filter, so it gets the finished colour.
   const paper = `#${(settings.night ? [0, 0, 0] : [246, 245, 241]).map((c, i) => Math.round((c * light[i]) / 255).toString(16).padStart(2, '0')).join('')}`;
@@ -411,11 +443,12 @@ const TABS = {
     stepper('Size', 'size', 12, 36, 1),
     stepper('Line spacing', 'line', 1.1, 2, 0.05),
     choice('Font', 'font', [['serif', 'Serif'], ['sans', 'Sans'], ['system', 'New York'], ['book', 'Book']]),
-    choice('Alignment', 'justify', [[true, 'Justify'], [false, 'Left']]),
+    choice('Alignment', 'align', [['auto', 'Auto'], ['justify', 'Justify'], ['left', 'Left']]),
     choice('Hyphenation', 'hyphens', [[true, 'On'], [false, 'Off']]),
   ],
   Display: () => [
     choice('Night mode', 'night', [[true, 'On'], [false, 'Off']]),
+    stepper('Brightness', 'bright', 20, 100, 10),
     choice('Warm light', 'warm', [['off', 'Off'], ['evening', 'Evening'], ['always', 'Always']]),
     settings.warm !== 'off' && choice('Warmth', 'warmth', [[1, 'Low'], [2, 'Medium'], [3, 'High']]),
     choice('Pictures', 'gray', [[true, 'Gray'], [false, 'Color']]),
@@ -608,6 +641,26 @@ async function toggleBookmark() {
   if (current) renderStatus(reader.location());
 }
 
+/** Like KOReader: slide up or down along the left edge for brightness, along the right edge for warmth. */
+function slide(start, y) {
+  const page = $('.clip').getBoundingClientRect();
+  start.edge ??= start.x < page.left + page.width / 10 ? 'left' : start.x > page.right - page.width / 10 ? 'right' : '';
+  if (!start.edge || Math.abs(y - start.y) < 30) return;
+  const steps = Math.trunc((start.y - y) / 30);
+  if (steps === start.slid) return;
+  start.from ??= settings;
+  start.slid = steps;
+  if (start.edge === 'left') {
+    change('bright', Math.min(100, Math.max(20, start.from.bright + steps * 10)));
+    toast(`Brightness ${settings.bright}%`);
+  } else {
+    const level = Math.min(3, Math.max(0, (start.from.warm === 'off' ? 0 : start.from.warmth) + Math.trunc(steps / 2)));
+    settings = { ...settings, warmth: level || settings.warmth };
+    change('warm', !level ? 'off' : start.from.warm === 'evening' && warmNow() ? 'evening' : 'always');
+    toast(level ? `Warm light ${['low', 'medium', 'high'][level - 1]}` : 'Warm light off');
+  }
+}
+
 /** Tap, swipe and hold, with KOReader's tap zones. */
 function gestures(surface) {
   let start = null;
@@ -639,7 +692,10 @@ function gestures(surface) {
           if (reader.page < reader.pages - 1) { moved = true; reader.turnTo(reader.page + 1); }
         }, 700);
       } else if (!corner && cornerTimer) { clearTimeout(cornerTimer); cornerTimer = null; }
-    } else if (Math.hypot(x - start.x, y - start.y) > 10) clearTimeout(holdTimer);
+    } else {
+      if (Math.hypot(x - start.x, y - start.y) > 10) clearTimeout(holdTimer);
+      slide(start, y);
+    }
   });
 
   surface.addEventListener('pointerup', (event) => {
@@ -648,6 +704,7 @@ function gestures(surface) {
     const from = start;
     start = null;
     if (from.selecting) { selectionMenu(); return; }
+    if (from.slid) return;
     const dx = event.clientX - from.x;
     const dy = event.clientY - from.y;
     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.3) { turn(dx < 0 ? 1 : -1); return; }
@@ -664,7 +721,8 @@ function gestures(surface) {
   surface.addEventListener('pointercancel', () => { stop(); if (start?.selecting) reader.clearSelection(); start = null; });
   // Two quick taps are two page turns, never iOS's double tap, and a drag only ever marks text or turns the page.
   for (const type of ['touchmove', 'touchend']) surface.addEventListener(type, (event) => { if (event.cancelable) event.preventDefault(); }, { passive: false });
-  surface.addEventListener('contextmenu', (event) => event.preventDefault());
+  // Holding a picture or a link must not start dragging it.
+  for (const type of ['contextmenu', 'dragstart']) surface.addEventListener(type, (event) => event.preventDefault());
 }
 
 // ---- start ---------------------------------------------------------------------------------
@@ -672,6 +730,7 @@ function gestures(surface) {
 async function start() {
   await sync.load();
   settings = { ...DEFAULTS, ...await kv.get('settings') };
+  pace = await kv.get('pace') ?? pace;
   applySettings();
   reader = new Reader($('.surface'), settings);
   reader.addEventListener('page', (e) => onPage(e.detail));

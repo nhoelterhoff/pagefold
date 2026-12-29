@@ -49,10 +49,13 @@ button { background: none; border: 0; padding: 0; border-radius: 0; cursor: poin
 .flow * { max-width: 100%; color: inherit !important; background-color: transparent !important; border-color: currentColor !important; }
 .flow.justify :is(p, li, dd) { text-align: justify !important; }
 .flow.justify :is(blockquote, th, td, .kicker, .dateline, .meta, .badges) p, .flow.justify :is(.kicker, .dateline, .meta, .badges, .byline) { text-align: inherit; }
-.flow.hyphens { -webkit-hyphens: auto; hyphens: auto; }
+.flow.hyphens { -webkit-hyphens: auto; hyphens: auto; hyphenate-limit-chars: 6 3 3; -webkit-hyphenate-limit-before: 3; -webkit-hyphenate-limit-after: 3; }
+.flow :is(p, li, dd, blockquote) { text-wrap: pretty; }
+.flow :is(h1, h2, h3, h4) { text-wrap: balance; }
 .flow :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; break-inside: avoid; -webkit-hyphens: manual; hyphens: manual; }
 .flow :is(img, svg) { max-width: 100% !important; max-height: calc(var(--height) - 1px) !important; object-fit: contain; break-inside: avoid; }
 .flow img { height: auto; }
+.flow :is(img, a) { -webkit-user-drag: none; }
 .flow.gray img, .flow.gray svg { filter: grayscale(1); }
 .night .flow :is(img, svg) { opacity: .85; }
 .flow :is(figure, blockquote) { margin-inline: .8em; }
