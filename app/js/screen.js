@@ -23,6 +23,14 @@ export const strip = () => parseFloat(getComputedStyle(root).getPropertyValue('-
 export const hasRail = () => root.classList.contains('rail');
 export const describeScreen = () => `Screen ${screen.width} × ${screen.height}, page ${root.clientWidth} × ${root.clientHeight}, side strip ${strip()}${taken ? ' (added)' : ''}`;
 
+/** Where the fold crosses a page that is wider than high, or null. Next to the strip it is not the middle of the page. */
+export function foldAt() {
+  const { clientWidth: width, clientHeight: height } = root;
+  if (width <= height) return null;
+  const full = installed() && !reported() && width >= 860 && width <= 875 ? width + 84 : width;
+  return full >= 940 && full <= 960 ? full / 2 : null;
+}
+
 const reported = () => parseFloat(getComputedStyle(probe).paddingRight) || 0;
 
 function leftOut() {

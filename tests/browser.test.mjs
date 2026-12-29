@@ -625,6 +625,46 @@ test('long chapters continue on the next page, with no text cut off', async (t) 
   }
 });
 
+test('sliding along the edges changes brightness and warmth, like KOReader', async (t) => {
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await open(page);
+  const number = async () => (await status(page)).match(/\d+/)[0]; // the total is still being counted
+  const before = await number();
+  const slide = async (x, from, to) => {
+    await page.mouse.move(x, from);
+    await page.mouse.down();
+    await page.mouse.move(x, to, { steps: 6 });
+    await page.mouse.up();
+  };
+  const light = () => page.evaluate(() => (document.querySelector('#warm').hidden ? null : document.querySelector('#warm').style.background));
+  assert.equal(await light(), null);
+  await slide(28, 200, 325);
+  assert.equal(await light(), 'rgb(153, 153, 153)');
+  await slide(28, 325, 200);
+  assert.equal(await light(), null);
+  await slide(350, 325, 200);
+  assert.equal(await light(), 'rgb(255, 196, 137)');
+  assert.equal(await number(), before, 'the page stays');
+  assert.equal(await page.locator('.panel').count(), 0);
+});
+
+test('the gutter lies on the fold and lines stay readable', async (t) => {
+  // Unfolded and installed on iOS 27.2: 951 wide, of which the page gets 867.
+  const page = await visit(mockGitHub({ [`epubs/${NAME}`]: sample }), t, { standalone: true, viewport: { width: 867, height: 669 }, screenWidth: 466 });
+  await connect(page);
+  await synced(page);
+  await open(page);
+  const clip = () => page.locator('.clip').boundingBox();
+  const wide = await clip();
+  assert.ok(Math.abs(wide.x + wide.width / 2 - 951 / 2) <= 1.5, JSON.stringify(wide));
+  assert.ok(wide.x >= 24 && wide.x + wide.width <= 867 - 20);
+  assert.equal(await page.locator('.flow.justify').count(), 0, 'narrow columns are not stretched');
+  await page.setViewportSize({ width: 669, height: 869 });
+  await page.waitForSelector('.surface:not(.two)');
+  await page.waitForSelector('.flow.justify');
+  assert.ok((await clip()).width > 600);
+});
+
 test('warm light takes out blue, always or in the evening', async (t) => {
   const page = await visit(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
   await page.clock.setFixedTime(new Date(2026, 11, 29, 15));
