@@ -1,10 +1,11 @@
 import { Epub } from './epub.js';
 import { GitHub } from './github.js';
 import { randomId } from './hash.js';
-import { stamp } from './notes.js';
+import { renderNotes, stamp } from './notes.js';
 import { DEFAULTS, Reader } from './reader.js';
 import { describeScreen, hasRail, watchScreen } from './screen.js';
 import { closeSetup, setup } from './setup.js';
+import { Speaker, canSpeak } from './speech.js';
 import { books, clearAll, files, kv } from './store.js';
 import { Sync } from './sync.js';
 import { glyph, h, icon, link } from './ui.js';
@@ -297,6 +298,9 @@ async function loadAnnotations() {
 }
 
 async function closeBook() {
+  speaker?.close();
+  speaker = null;
+  showSpeaker();
   const { sha } = current ?? {};
   closeLayer();
   $('#toast').hidden = true;
@@ -312,6 +316,7 @@ async function closeBook() {
 
 function onPage(place) {
   renderStatus(place);
+  if (speaker && !reader.relaying) speaker.follow();
   if (!current || !moved) return;
   const { sha } = current;
   sync.savePosition(sha, reader.position());
@@ -482,6 +487,7 @@ function showMenu() {
       h('div', { class: 'bar-row' },
         icon('back', 'Back to library', closeBook),
         h('div', { class: 'heading' }, reader.book.title || current.name),
+        canSpeak && icon('speak', 'Read aloud', () => { closeLayer(); readAloud(); }),
         icon('undo', 'Previous location', () => { closeLayer(); reader.back(); }, { disabled: !reader.history.length }),
         icon('sync', 'Position on other devices', () => { closeLayer(); checkOtherDevices(0, true); })),
       h('div', { class: 'tabs' }, [['Contents', showContents], ['Notes', showNotes], ['Search', showSearch], ['Go to', showSkim]]
@@ -522,7 +528,8 @@ function showContents() {
 
 function showNotes() {
   const items = reader.annotations;
-  sheet('Highlights, notes and bookmarks', h('div', { class: 'list' }, items.length ? items.map((a) => h('button', {
+  const all = canShare && items.some((a) => a.pos0) && h('button', { onclick: shareNotes }, h('strong', {}, 'Share all as a file'));
+  sheet('Highlights, notes and bookmarks', h('div', { class: 'list' }, all, items.length ? items.map((a) => h('button', {
     onclick: () => go(() => reader.goTo({ xpointer: a.pos0 ?? a.page, passage: a.pos0 && a.text, progress: a.fraction ?? 0 })),
   }, a.pos0 ? h('blockquote', {}, a.text ?? '') : h('div', {}, `Bookmark ${a.text ?? ''}`), a.note ? h('div', {}, a.note) : null,
   h('small', {}, [a.kindle ? 'Kindle' : 'iPhone', a.chapter, a.datetime].filter(Boolean).join(' · '))))
@@ -607,6 +614,7 @@ function selectionMenu() {
     ] : []),
     ['Copy', () => navigator.clipboard.writeText(copy()).then(() => toast('Copied'), () => toast('Copying is not allowed here'))],
     ['Search', () => showSearch(null, copy())],
+    ...(canShare ? [['Share', () => shareQuote(copy())]] : []),
   ], done);
 }
 
@@ -621,6 +629,7 @@ function annotationMenu(annotation) {
       ['Delete', () => { ended = null; save({ ...annotation, deleted: true }); }],
       [annotation.note ? 'Edit note' : 'Add note', () => { const now = { ...annotation, ...ended }; ended = null; editNote(now); }],
     ]),
+    ...(canShare ? [['Share', () => shareQuote(quote.textContent, annotation.note)]] : []),
     ['Done', null, true],
   ], () => {
     reader.clearSelection();
@@ -639,6 +648,59 @@ async function toggleBookmark() {
     if (bookmark) await save({ ...bookmark, id: randomId(8), datetime: stamp() });
   }
   if (current) renderStatus(reader.location());
+}
+
+// ---- reading aloud -------------------------------------------------------------------------
+
+let speaker = null;
+const RATES = [0.8, 1, 1.2, 1.4, 1.7];
+
+function readAloud() {
+  speaker?.close();
+  view.classList.add('speaking'); // makes room for the controls first, which can move the page
+  reader.relayout();
+  speaker = new Speaker(reader, { changed: showSpeaker, spoke: () => { moved = true; keepAwake(); }, rate: settings.rate });
+  speaker.play();
+}
+
+function showSpeaker() {
+  const bar = $('#speaker');
+  bar.hidden = !speaker?.open;
+  if (bar.hidden) {
+    if (!view.classList.contains('speaking')) return;
+    view.classList.remove('speaking');
+    if (current) reader.relayout();
+    return;
+  }
+  bar.replaceChildren(
+    icon('back', 'Previous sentence', () => speaker.skip(-1)),
+    speaker.playing ? icon('pause', 'Pause', () => speaker.pause()) : icon('play', 'Play', () => speaker.play()),
+    icon('next', 'Next sentence', () => speaker.skip(1)),
+    h('button', { class: 'rate', 'aria-label': 'Speed', onclick: () => {
+      settings = { ...settings, rate: RATES[(RATES.indexOf(settings.rate) + 1) % RATES.length] };
+      kv.set('settings', settings);
+      speaker.setRate(settings.rate);
+    } }, `${settings.rate}×`),
+    icon('close', 'Stop reading aloud', () => { speaker.close(); speaker = null; showSpeaker(); }));
+}
+
+// ---- sharing -------------------------------------------------------------------------------
+
+const canShare = Boolean(navigator.share);
+const share = (data) => navigator.share(data).catch((error) => { if (error.name !== 'AbortError') toast('Sharing did not work'); });
+
+function shareQuote(text, note) {
+  const source = [reader.book.title || current.name, reader.book.author?.split('\n')[0]].filter(Boolean).join(', ');
+  share({ text: `“${text}”\n— ${source}${note ? `\n\n${note}` : ''}` });
+}
+
+/** All highlights and notes of the book as one Markdown file. */
+function shareNotes() {
+  const name = current.name.replace(/\.epub$/i, '');
+  const text = renderNotes({ title: reader.book.title, author: reader.book.author, filename: current.name, annotations: reader.annotations });
+  if (!text) return;
+  const files = [new File([text], `${name}.md`, { type: 'text/markdown' })];
+  share(navigator.canShare?.({ files }) ? { files } : { title: name, text });
 }
 
 /** Like KOReader: slide up or down along the left edge for brightness, along the right edge for warmth. */
@@ -769,6 +831,7 @@ async function start() {
 
   if (!sync.account) showSetup();
   else {
+    navigator.storage?.persist?.().catch(() => {}); // or iOS may remove the books when space runs low
     await showLibrary();
     sync.refresh();
   }
@@ -778,6 +841,7 @@ async function start() {
 /** iOS wakes the app where it was left, so everything a launch checks is checked here too. */
 async function comeBack() {
   showWarmth();
+  speaker?.wake();
   keepAwake();
   registration?.update().catch(() => {});
   if (current) {

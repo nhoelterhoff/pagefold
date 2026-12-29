@@ -665,6 +665,76 @@ test('the gutter lies on the fold and lines stay readable', async (t) => {
   assert.ok((await clip()).width > 600);
 });
 
+test('reads aloud across pages and chapters, and stops when asked', async (t) => {
+  const page = await visit(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await page.addInitScript(() => {
+    window.spoken = [];
+    window.hold = true;
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    let timer;
+    const synth = {
+      speaking: false,
+      speak(u) { synth.speaking = true; window.spoken.push(u.text); const end = () => { if (window.hold) timer = setTimeout(end, 20); else { synth.speaking = false; u.onend(); } }; timer = setTimeout(end, 20); },
+      cancel() { clearTimeout(timer); synth.speaking = false; },
+    };
+    Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true });
+  });
+  await page.reload();
+  await connect(page);
+  await synced(page);
+  await open(page);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(300);
+  await page.mouse.click(190, 20);
+  await page.click('[aria-label="Read aloud"]');
+  await page.waitForFunction(() => window.spoken.length === 1 && document.querySelector('.marks .spoken i'));
+  const first = await page.evaluate(() => window.spoken[0]);
+  assert.ok(first.length > 3);
+  // The marked words are on the page, above the controls.
+  const [mark, bar] = [await page.locator('.marks .spoken i').first().boundingBox(), await page.locator('#speaker').boundingBox()];
+  assert.ok(mark.x >= 0 && mark.x < 382 && mark.y + mark.height <= bar.y + 1);
+  await page.click('[aria-label="Next sentence"]');
+  await page.waitForFunction(() => window.spoken.length === 2);
+  await page.click('[aria-label="Pause"]');
+  assert.equal(await page.evaluate(() => speechSynthesis.speaking), false);
+  await page.evaluate(() => { window.section = document.querySelector('.flow').textContent.slice(0, 200); window.hold = false; });
+  await page.click('[aria-label="Play"]');
+  await page.waitForFunction(() => window.section !== document.querySelector('.flow').textContent.slice(0, 200) && window.spoken.length > 12);
+  await page.evaluate(() => { window.hold = true; });
+  const texts = await page.evaluate(() => window.spoken);
+  assert.equal(texts[2], texts[1], 'playing starts the paused sentence again');
+  assert.ok(texts.slice(3).every((text, i) => text !== texts[i + 2]), 'and then goes on');
+  await page.click('[aria-label="Stop reading aloud"]');
+  await page.waitForSelector('#speaker', { state: 'hidden' });
+  assert.equal(await page.locator('.marks .spoken i').count(), 0);
+});
+
+test('shares a quote with its source, and all notes as a file', async (t) => {
+  const page = await visit(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await page.addInitScript(() => {
+    window.shared = [];
+    navigator.share = async (data) => { window.shared.push({ text: data.text, files: await Promise.all((data.files ?? []).map(async (f) => [f.name, await f.text()])) }); };
+    navigator.canShare = () => true;
+  });
+  await page.reload();
+  await connect(page);
+  await synced(page);
+  await open(page);
+  await highlight(page, 'Share');
+  await page.waitForFunction(() => window.shared.length === 1);
+  assert.match(await page.evaluate(() => window.shared[0].text), /^“.+”\n— .+/s);
+  await highlight(page, 'Highlight');
+  await page.waitForTimeout(200);
+  await page.mouse.click(190, 20);
+  await page.click('text="Notes"');
+  await page.click('text="Share all as a file"');
+  await page.waitForFunction(() => window.shared.length === 2);
+  const [[name, text]] = await page.evaluate(() => window.shared[1].files);
+  assert.equal(name, 'Sample.md');
+  assert.match(text, /^# .+\n[^]+\n> /);
+});
+
 test('warm light takes out blue, always or in the evening', async (t) => {
   const page = await visit(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
   await page.clock.setFixedTime(new Date(2026, 11, 29, 15));

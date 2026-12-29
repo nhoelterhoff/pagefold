@@ -12,7 +12,7 @@ const FONTS = {
 
 export const DEFAULTS = {
   font: 'serif', size: 19, line: 1.45, margin: 24, align: 'auto', hyphens: true, columns: 'auto',
-  night: false, warm: 'off', warmth: 2, bright: 100, gray: true, animate: false, footer: true,
+  night: false, warm: 'off', warmth: 2, bright: 100, gray: true, animate: false, footer: true, rate: 1,
 };
 
 const CHARACTER = 0.47; // average width of a character, as a share of the text size
@@ -39,7 +39,7 @@ export class Reader extends EventTarget {
     this.marks = document.createElement('div');
     this.marks.className = 'marks';
     this.marks.setAttribute('aria-hidden', 'true');
-    for (const name of ['highlight', 'noted', 'found', 'selection']) this.marks.append(Object.assign(document.createElement('div'), { className: name }));
+    for (const name of ['highlight', 'noted', 'spoken', 'found', 'selection']) this.marks.append(Object.assign(document.createElement('div'), { className: name }));
     this.clip.prepend(this.marks);
     this.marked = {};
     this.flow = root.querySelector('.flow');
@@ -227,7 +227,9 @@ export class Reader extends EventTarget {
       this.estimates = before.map((n) => Math.max(1, Math.round(n * ratio)));
     }
     // The anchor is only set by turning a page, so folding back and forth never drifts.
+    this.relaying = true;
     this.turnTo(this.anchor ? this.pageOf(this.anchor) : 0, true);
+    this.relaying = false;
     for (const [name, ranges] of Object.entries(this.marked)) this.mark(name, ranges);
     this.countPages();
   }
@@ -605,6 +607,50 @@ export class Reader extends EventTarget {
   annotationAt(x, y) {
     return this.ranges?.find(({ range }) => this.linesOf(range)
       .some((r) => x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 4 && y <= r.bottom + 4))?.annotation;
+  }
+
+  /** The sentences that begin after a point, to the end of the chapter, as ranges. */
+  sentences({ node, offset }) {
+    const { text, map } = this.textMap();
+    const block = (n) => {
+      let e = n.parentElement;
+      while (e !== this.body && /^(inline|none|contents|ruby)/.test(getComputedStyle(e).display)) e = e.parentElement;
+      return e;
+    };
+    const cut = new Intl.Segmenter(this.book.language || 'en', { granularity: 'sentence' });
+    const out = [];
+    let from = 0;
+    const flush = (to) => {
+      for (const { segment, index } of cut.segment(text.slice(from, to))) {
+        const words = segment.trim();
+        if (!/[\p{L}\p{N}]/u.test(words)) continue;
+        const first = from + index + segment.length - segment.trimStart().length;
+        const [endNode, end] = map[first + words.length - 1];
+        const range = document.createRange();
+        range.setStart(...map[first]);
+        range.setEnd(endNode, end + 1);
+        out.push(range);
+      }
+      from = to;
+    };
+    let last = null;
+    let within = null;
+    map.forEach(([n], i) => {
+      if (n === last) return;
+      last = n;
+      const now = block(n);
+      if (within && now !== within) flush(i); // a heading without a full stop is a sentence too
+      within = now;
+    });
+    flush(map.length);
+    const start = document.createRange();
+    start.setStart(node, offset);
+    return out.filter((r) => r.compareBoundaryPoints(Range.START_TO_START, start) >= 0);
+  }
+
+  async nextSection() {
+    if (this.section >= this.book.sections.length - 1) return false;
+    return this.jump(this.section + 1, () => 0);
   }
 
   /** Shows an existing highlight as the selection, so it can be changed. */
