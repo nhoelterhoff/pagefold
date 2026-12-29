@@ -141,14 +141,17 @@ async function describe(sha) {
   if (!data) return record;
   const book = await Epub.open(data);
   const cover = book.cover && book.zip.has(book.cover) ? await book.zip.bytes(book.cover).catch(() => null) : null;
-  const type = /\.svg$/i.test(book.cover ?? '') ? 'image/svg+xml' : '';
-  const info = { title: book.title, author: book.author, about: book.description, cover: cover && new Blob([cover], { type }) };
+  // Bytes, not a Blob: WebKit cannot always keep Blobs in IndexedDB.
+  const info = {
+    title: book.title, author: book.author, about: book.description,
+    cover: cover && { bytes: cover.slice(), type: /\.svg$/i.test(book.cover) ? 'image/svg+xml' : '' },
+  };
   book.close();
   return sync.update(sha, (b) => Object.assign(b, info));
 }
 
-async function coverUrl(sha, blob) {
-  if (blob && !covers.has(sha)) covers.set(sha, URL.createObjectURL(blob));
+function coverUrl(sha, cover) {
+  if (cover && !covers.has(sha)) covers.set(sha, URL.createObjectURL(new Blob([cover.bytes], { type: cover.type })));
   return covers.get(sha);
 }
 
@@ -165,7 +168,7 @@ async function showLibrary() {
     const backup = ready ? await sync.sidecar(book.sha) : null;
     const kindleIsNewer = backup && backup.time > (info.position?.timestamp ?? 0);
     const progress = kindleIsNewer ? backup.progress : info.position?.progress;
-    const url = await coverUrl(book.sha, info.cover);
+    const url = coverUrl(book.sha, info.cover);
     const title = info.title || book.name.replace(/\.epub$/i, '');
     facts.push([book.sha, book.name, title, ready, progress, url]);
     cards.push(h('button', { class: 'card', onclick: () => openBook(book) },

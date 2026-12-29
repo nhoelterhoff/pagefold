@@ -55,7 +55,8 @@ const status = (page) => page.textContent('.status');
 
 async function open(page) {
   await page.click('.card');
-  await page.waitForFunction(() => document.querySelector('.status').textContent && document.querySelector('.flow').style.visibility === '');
+  await page.waitForFunction(() => document.querySelector('.status').textContent && document.querySelector('.flow').style.visibility === '', null, { timeout: 10_000 })
+    .catch(async () => assert.fail(`The book did not open: ${await page.textContent('#toast')}`));
   await page.waitForTimeout(400);
 }
 
