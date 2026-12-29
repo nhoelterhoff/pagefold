@@ -65,7 +65,10 @@ async function phone(github, t, serviceWorkers = 'block') {
   if (serviceWorkers === 'allow') await serveApi(github, t);
   else await context.route('https://api.github.com/**', github.handler);
   const page = await context.newPage();
-  page.on('pageerror', (error) => assert.fail(error));
+  page.on('pageerror', (error) => {
+    // WebKit reports a request that a reload cut off this way. A request that really fails also fails `synced`.
+    if (!/^Fetch API cannot load .* due to access control checks/.test(error.message)) assert.fail(error);
+  });
   await page.goto(base);
   await page.fill('#token', 'secret-token');
   await page.fill('#repo', 'me/library');
