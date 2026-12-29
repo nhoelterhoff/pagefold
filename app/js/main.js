@@ -3,8 +3,10 @@ import { GitHub } from './github.js';
 import { randomId } from './hash.js';
 import { stamp } from './notes.js';
 import { DEFAULTS, Reader } from './reader.js';
+import { closeSetup, setup } from './setup.js';
 import { books, clearAll, files, kv } from './store.js';
 import { Sync } from './sync.js';
+import { glyph, h, icon, link } from './ui.js';
 
 const $ = (selector) => document.querySelector(selector);
 const layer = $('#layer');
@@ -14,34 +16,6 @@ let settings = { ...DEFAULTS };
 let reader;
 let current = null; // the open book: { sha, name, folder }
 let folder = 'epubs';
-
-/** Builds an element. Text is always set as text, never as HTML. */
-function h(tag, props = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else if (key === 'class') el.className = value;
-    else if (key in el && typeof value !== 'string') el[key] = value;
-    else if (value != null && value !== false) el.setAttribute(key, value);
-  }
-  el.append(...children.flat().filter((c) => c != null && c !== false));
-  return el;
-}
-
-const PATHS = {
-  back: 'M15 4 7 12l8 8', close: 'M5 5l14 14M19 5 5 19', sync: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5',
-  more: 'M4 6h16M4 12h16M4 18h16', shelf: 'M4 4h4v16H4zM10 4h4v16h-4zM16.5 5l3.5-1 3 15-3.5 1z',
-  undo: 'M9 5 4 10l5 5M4 10h10a6 6 0 0 1 0 12h-3',
-};
-
-function icon(name, label, onclick, props = {}) {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', PATHS[name]);
-  svg.append(path);
-  return h('button', { class: 'icon', 'aria-label': label, onclick, ...props }, svg);
-}
 
 const percent = (n) => `${Math.floor((n ?? 0) * 100)}%`;
 const closeLayer = () => layer.replaceChildren();
@@ -73,7 +47,7 @@ function dialog(title, body, buttons, onclose) {
 }
 
 function explain(error) {
-  if (error.status === 401) return 'GitHub no longer accepts your token. Sign out and add a new one.';
+  if (error.status === 401) return 'GitHub signed you out. Your books and notes are still here.';
   if (error.status === 403) return `GitHub refused access: ${error.message}`;
   if (error.status === 404) return 'GitHub cannot find that repository with this token.';
   if (error instanceof TypeError || error.name === 'TimeoutError') return 'GitHub could not be reached. Changes stay on this phone until the next sync.';
@@ -82,51 +56,18 @@ function explain(error) {
 
 // ---- sign in -------------------------------------------------------------------------------
 
-function showSetup() {
+/** First start, or only a new sign-in for the library that is already here. */
+function showSetup(account) {
   $('#library').hidden = true;
-  const token = h('input', { type: 'password', id: 'token', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'github_pat_…' });
-  const repo = h('input', { type: 'text', id: 'repo', list: 'repos', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false', placeholder: 'owner/repository' });
-  const choices = h('datalist', { id: 'repos' });
-  const error = h('p', { class: 'error', role: 'alert' });
-  error.hidden = true;
-  token.addEventListener('change', async () => {
-    try {
-      const found = (await new GitHub({ token: token.value.trim() }).repos()).filter((r) => r.private && r.permissions?.push);
-      choices.replaceChildren(...found.map((r) => h('option', { value: r.full_name })));
-      if (found.length === 1 && !repo.value) repo.value = found[0].full_name;
-    } catch { /* the repository can still be typed */ }
-  });
-  const button = h('button', {
-    class: 'primary',
-    onclick: async () => {
-      const [owner, name] = repo.value.trim().replace(/^https:\/\/github\.com\//, '').replace(/(\.git)?\/?$/, '').split('/');
-      error.hidden = true;
-      button.disabled = true;
-      try {
-        if (!token.value.trim()) throw new Error('Paste your GitHub token first.');
-        if (!owner || !name) throw new Error('Write the repository as owner/repository.');
-        await sync.connect({ token: token.value.trim(), owner, repo: name });
-        navigator.storage?.persist?.();
-        sync.refresh();
-        await showLibrary();
-      } catch (e) {
-        error.textContent = explain(e);
-        error.hidden = false;
-      }
-      button.disabled = false;
-    },
-  }, 'Open my library');
-  $('#setup').replaceChildren(h('div', {},
-    h('h1', {}, 'Pagefold'),
-    h('p', {}, 'Reads the same EPUBs as your e-reader with the GitHub Sync plugin, and picks up where you stopped.'),
-    h('ol', {},
-      h('li', {}, 'In Safari, tap Share, then Add to Home Screen, and open the app from there. iOS keeps its data separate from Safari.'),
-      h('li', {}, 'Create a ', h('a', { href: 'https://github.com/settings/personal-access-tokens/new', target: '_blank', rel: 'noopener' }, 'fine-grained token'),
-        ' for only your reading repository, with Contents set to Read and write.'),
-      h('li', {}, 'Paste it here. It is stored on this phone and sent only to GitHub.')),
-    h('label', { for: 'token' }, 'GitHub token'), token,
-    h('label', { for: 'repo' }, 'Reading repository'), repo, choices, button, error));
-  $('#setup').hidden = false;
+  setup(async (checked) => {
+    if (checked) {
+      await sync.connect(checked);
+      navigator.storage?.persist?.();
+      sync.refresh();
+    }
+    closeSetup();
+    await showLibrary();
+  }, account);
 }
 
 // ---- library -------------------------------------------------------------------------------
@@ -158,59 +99,107 @@ function coverUrl(sha, cover) {
 let libraryRun = 0;
 async function showLibrary() {
   const run = ++libraryRun;
-  $('#setup').hidden = true;
-  const list = sync.library(folder);
-  const cards = [];
-  const facts = [folder, Boolean(sync.running) && !list.length];
-  for (const book of list) {
+  const items = [];
+  for (const book of sync.library(folder)) {
     const ready = Boolean(await files.get(book.sha));
-    const info = await describe(book.sha).catch(() => ({ title: book.name }));
+    const info = await describe(book.sha).catch(() => ({}));
     const backup = ready ? await sync.sidecar(book.sha) : null;
-    const kindleIsNewer = backup && backup.time > (info.position?.timestamp ?? 0);
-    const progress = kindleIsNewer ? backup.progress : info.position?.progress;
-    const url = coverUrl(book.sha, info.cover);
-    const title = info.title || book.name.replace(/\.epub$/i, '');
-    facts.push([book.sha, book.name, title, ready, progress, url]);
-    cards.push(h('button', { class: 'card', onclick: () => openBook(book) },
-      h('div', { class: 'cover' }, url ? h('img', { src: url, alt: '' }) : h('span', {}, title)),
-      progress ? h('div', { class: 'meter' }, h('i', { style: `width:${percent(progress)}` })) : null,
-      h('strong', {}, title),
-      h('small', {}, !ready ? 'Tap to download' : progress ? `${percent(progress)} read` : info.about || 'New')));
+    const newest = [info.position, info.seen, backup && { timestamp: backup.time, progress: backup.progress }]
+      .filter(Boolean).sort((a, b) => b.timestamp - a.timestamp)[0];
+    const { timestamp: time = 0, progress } = newest ?? {};
+    items.push({ book, ready, time, progress, author: info.author?.split('\n')[0], about: info.about,
+      url: coverUrl(book.sha, info.cover), title: info.title || book.name.replace(/\.epub$/i, '') });
   }
   if (run !== libraryRun || current) return;
-  const when = sync.lastSync ? new Date(sync.lastSync).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'never';
-  const status = sync.running ? 'Syncing…' : sync.error ? explain(sync.error) : `Last sync: ${when}`;
-  const header = h('header', { class: 'bar-row' },
-    icon('shelf', folder === 'epubs' ? 'Show archive' : 'Show library', () => { folder = folder === 'epubs' ? 'archive' : 'epubs'; showLibrary(); }),
-    h('div', { class: 'title' }, h('strong', {}, folder === 'epubs' ? 'Library' : 'Archive'), h('small', { role: 'status' }, status)),
-    icon('sync', 'Sync now', () => sync.refresh(), { disabled: Boolean(sync.running) }),
-    icon('more', 'Menu', libraryMenu));
+  const header = libraryHeader();
   // Leave the books alone when nothing about them changed, so a sync never swallows a tap.
-  const drawn = JSON.stringify(facts);
+  const drawn = JSON.stringify([folder, Boolean(sync.running) && !items.length, items]);
   const shelf = $('.shelf');
   if (shelf?.dataset.drawn === drawn) $('#library header').replaceWith(header);
   else {
     const scroll = shelf?.scrollTop ?? 0;
-    $('#library').replaceChildren(header, h('div', { class: 'shelf', 'data-drawn': drawn }, cards.length ? cards
-      : h('p', { class: 'empty' }, sync.running ? 'Loading your books…' : `There are no books in ${folder}/ yet.`)));
+    const reading = folder === 'epubs' ? items.filter((i) => i.ready && i.progress > 0 && i.progress < 0.995).sort((a, b) => b.time - a.time)[0] : null;
+    $('#library').replaceChildren(header, h('div', { class: 'shelf', 'data-drawn': drawn },
+      reading && resumeCard(reading), items.filter((i) => i !== reading).map(card), !items.length && emptyShelf()));
     $('.shelf').scrollTop = scroll;
   }
-  $('#library').hidden = false;
+  $('#library').hidden = !$('#setup').hidden;
+}
+
+function libraryHeader() {
+  const last = sync.lastSync && new Date(sync.lastSync);
+  const today = last && last.toDateString() === new Date().toDateString();
+  const status = sync.running ? 'Syncing…' : sync.error ? explain(sync.error)
+    : last ? `Synced ${last.toLocaleString([], today ? { timeStyle: 'short' } : { dateStyle: 'medium', timeStyle: 'short' })}` : 'Not synced yet';
+  const open = (name) => () => { folder = name; showLibrary(); };
+  return h('header', {},
+    h('div', { class: 'bar-row' },
+      h('div', { class: 'places', role: 'tablist' }, [['epubs', 'Books'], ['archive', 'Archive']].map(([name, label]) => h('button', {
+        role: 'tab', 'aria-selected': String(folder === name), onclick: open(name),
+      }, label))),
+      icon('sync', 'Sync now', () => sync.refresh(), { disabled: Boolean(sync.running) }),
+      icon('more', 'Menu', libraryMenu)),
+    h('small', { role: 'status' }, status),
+    sync.error?.status === 401 ? h('button', { class: 'button', onclick: () => showSetup(sync.account) }, 'Sign in again') : null);
+}
+
+const cover = ({ url, title, author }) => h('div', { class: 'cover' }, url ? h('img', { src: url, alt: '' })
+  : h('span', { class: 'plain' }, h('b', {}, title), author ? h('i', {}, author) : null));
+const meter = (progress) => h('div', { class: 'meter' }, h('i', { style: `width:${percent(progress)}` }));
+
+function card(item) {
+  const { book, ready, progress, title, about } = item;
+  return h('button', { class: 'card', onclick: () => openBook(book) }, cover(item), progress ? meter(progress) : null, h('strong', {}, title),
+    h('small', {}, !ready ? 'Tap to download' : progress >= 0.995 ? 'Finished' : progress ? `${percent(progress)} read` : about || 'New'));
+}
+
+/** The book in progress, large and first, so carrying on is one tap. */
+function resumeCard(item) {
+  return h('button', { class: 'card resume', onclick: () => openBook(item.book) }, cover(item), h('div', { class: 'about' },
+    h('small', {}, 'Continue reading'), h('strong', {}, item.title), item.author && item.author !== item.title ? h('span', {}, item.author) : null,
+    meter(item.progress), h('small', {}, `${percent(item.progress)} read`)));
+}
+
+function emptyShelf() {
+  if (sync.running) return h('p', { class: 'empty' }, 'Loading your books…');
+  if (folder === 'archive') return h('p', { class: 'empty' }, 'Books you finish and archive appear here.');
+  return h('div', { class: 'empty' }, glyph('book'), h('h2', {}, 'No books yet'),
+    h('p', {}, `Add an EPUB to the epubs folder of ${sync.account.repo}. It appears here at the next sync.`));
 }
 
 function libraryMenu() {
-  dialog('Settings', h('p', {}, `${sync.account.owner}/${sync.account.repo}, branch ${sync.account.branch}`), [
-    [settings.night ? 'Day mode' : 'Night mode', () => change('night', !settings.night)],
-    ['Sign out', async () => {
-      const waiting = (await books.all()).filter((b) => b.progressDirty || b.notesDirty).length;
-      dialog('Sign out?', h('p', {}, waiting
-        ? `${waiting} ${waiting === 1 ? 'book has' : 'books have'} notes or progress that are not on GitHub yet. Signing out deletes them.`
-        : 'This removes your token and the downloaded books from this phone. Everything on GitHub stays.'), [
-        ['Cancel'], ['Sign out', async () => { await clearAll(); location.reload(); }, true],
-      ]);
-    }],
-    ['Close', null, true],
+  const item = (title, detail, onclick) => h('button', { onclick }, h('div', {}, title), detail ? h('small', {}, detail) : null);
+  const { owner, repo } = sync.account;
+  sheet('Settings', h('div', { class: 'list' },
+    item(settings.night ? 'Day mode' : 'Night mode', settings.night ? 'Black text on paper' : 'Light text on black', async () => { await change('night', !settings.night); libraryMenu(); }),
+    item('How to turn pages and take notes', null, () => { closeLayer(); showGuide(); }),
+    item('Sign in again', `Connected to ${owner}/${repo}`, () => { closeLayer(); showSetup(sync.account); }),
+    item('Sign out', 'Removes your books and sign-in from this phone', signOut),
+    h('div', { class: 'item' }, h('small', {}, 'Pagefold is free and open source. ', link('https://github.com/nhoelterhoff/pagefold', 'Get help or see the code')))), 'Back to the library');
+}
+
+async function signOut() {
+  const waiting = (await books.all()).filter((b) => b.progressDirty || b.notesDirty).length;
+  dialog('Sign out?', h('p', {}, waiting
+    ? `${waiting} ${waiting === 1 ? 'book has' : 'books have'} notes or progress that are not on GitHub yet. Signing out deletes them.`
+    : 'This removes your sign-in and the downloaded books from this phone. Everything on GitHub stays.'), [
+    ['Cancel'], ['Sign out', async () => { await clearAll(); location.reload(); }, true],
   ]);
+}
+
+/** The tap zones, drawn over the page. Shown with the first book, and from the settings. */
+function showGuide() {
+  const message = $('#toast');
+  const waiting = !message.hidden;
+  message.hidden = true;
+  const close = () => { closeLayer(); message.hidden = !waiting; kv.set('guided', true); };
+  layer.replaceChildren(h('div', { class: 'guide', role: 'dialog', 'aria-label': 'How to read', onclick: close },
+    h('div', { class: 'zone menu' }, h('strong', {}, 'Menu'), h('small', {}, 'Tap the top or bottom edge')),
+    h('div', { class: 'zone corner' }, glyph('place'), h('small', {}, 'Bookmark')),
+    h('div', { class: 'zone previous' }, glyph('back'), h('small', {}, 'Back')),
+    h('div', { class: 'zone forward' }, glyph('next'), h('strong', {}, 'Next page'), h('small', {}, 'Tap here, or swipe'),
+      h('hr'), glyph('note'), h('strong', {}, 'Hold a word'), h('small', {}, 'Then drag to highlight or add a note')),
+    h('div', { class: 'zone end' }, h('button', { class: 'primary' }, 'Start reading'))));
 }
 
 // ---- reading -------------------------------------------------------------------------------
@@ -240,6 +229,7 @@ async function openBook(book) {
     else $('#toast').hidden = true;
     reader.countPages();
     keepAwake();
+    if (!await kv.get('guided')) showGuide();
     checkOtherDevices(known?.timestamp ?? record.position?.timestamp ?? 0);
   } catch (error) {
     if (current) closeBook();
@@ -365,7 +355,7 @@ const TABS = {
   Text: () => [
     stepper('Size', 'size', 12, 36, 1),
     stepper('Line spacing', 'line', 1.1, 2, 0.05),
-    choice('Font', 'font', [['serif', 'Noto Serif'], ['sans', 'Noto Sans'], ['system', 'New York'], ['book', 'Book']]),
+    choice('Font', 'font', [['serif', 'Serif'], ['sans', 'Sans'], ['system', 'New York'], ['book', 'Book']]),
     choice('Alignment', 'justify', [[true, 'Justify'], [false, 'Left']]),
     choice('Hyphenation', 'hyphens', [[true, 'On'], [false, 'Off']]),
   ],
@@ -379,7 +369,7 @@ let tab = 'Text';
 
 function choice(label, key, options) {
   return h('div', { class: 'option' }, h('span', {}, label), h('div', { class: 'choices' }, options.map(([value, name]) => h('button', {
-    'aria-pressed': String(settings[key] === value), onclick: async () => { await change(key, value); showMenu(); },
+    'aria-pressed': String(settings[key] === value), class: key === 'font' ? `face-${value}` : '', onclick: async () => { await change(key, value); showMenu(); },
   }, name))));
 }
 
@@ -388,12 +378,13 @@ function stepper(label, key, min, max, step) {
     await change(key, Math.min(max, Math.max(min, Number((settings[key] + sign * step).toFixed(2)))));
     showMenu();
   };
-  return h('div', { class: 'option' }, h('span', {}, `${label}: ${settings[key]}`), h('div', { class: 'choices' },
-    h('button', { 'aria-label': `Decrease ${label}`, onclick: () => set(-1) }, '−'),
+  return h('div', { class: 'option' }, h('span', {}, label), h('div', { class: 'choices steps-by' },
+    h('button', { 'aria-label': `Decrease ${label}`, onclick: () => set(-1) }, '−'), h('output', {}, String(settings[key])),
     h('button', { 'aria-label': `Increase ${label}`, onclick: () => set(1) }, '+')));
 }
 
 function showMenu() {
+  $('#toast').hidden = true;
   const place = reader.location();
   layer.replaceChildren(
     h('div', { class: 'scrim', onclick: closeLayer }),
@@ -414,9 +405,9 @@ function showMenu() {
   return place;
 }
 
-function sheet(title, content) {
+function sheet(title, content, back = 'Back to the page') {
   layer.replaceChildren(h('div', { class: 'sheet' },
-    h('div', { class: 'bar-row', style: 'border-bottom:2px solid var(--line)' }, icon('back', 'Back to the page', closeLayer), h('div', { class: 'heading' }, title)),
+    h('div', { class: 'bar-row', style: 'border-bottom:2px solid var(--line)' }, icon('back', back, closeLayer), h('div', { class: 'heading' }, title)),
     content));
 }
 
@@ -622,7 +613,7 @@ async function start() {
   let redraw;
   sync.addEventListener('change', () => {
     clearTimeout(redraw);
-    redraw = setTimeout(() => { if (!current && sync.account) showLibrary(); }, 80);
+    redraw = setTimeout(() => { if (!current && sync.account && $('#setup').hidden) showLibrary(); }, 80);
   });
   document.addEventListener('visibilitychange', () => {
     if (!sync.account) return;

@@ -16,12 +16,24 @@ export function toBase64(textValue) {
 const fromBase64 = (value) => new TextDecoder().decode(Uint8Array.from(atob(value.replace(/\s/g, '')), (c) => c.charCodeAt(0)));
 
 export class GitHub {
-  constructor({ token, owner, repo, branch = 'main', api = API }) {
-    Object.assign(this, { token, owner, repo, branch, api });
+  /** `session` hands out the token and can renew it. See auth.js. */
+  constructor({ session, owner, repo, branch = 'main', api = API }) {
+    Object.assign(this, { session, owner, repo, branch, api });
   }
 
-  async request(path, { method = 'GET', body, accept = 'application/vnd.github+json', keepalive = false, timeout = 30_000 } = {}) {
-    const response = await fetch(this.api + path, {
+  async request(path, options = {}) {
+    const token = await this.session.token();
+    const response = await this.send(path, options, token);
+    if (response.status === 401) {
+      // The token can end early, for example when the phone's clock is wrong. Try once with a new one.
+      const renewed = await this.session.token(true);
+      if (renewed !== token) return this.checked(await this.send(path, options, renewed));
+    }
+    return this.checked(response);
+  }
+
+  send(path, { method = 'GET', body, accept = 'application/vnd.github+json', keepalive = false, timeout = 30_000 }, token) {
+    return fetch(this.api + path, {
       method,
       keepalive,
       // iOS can suspend the app in the middle of a request, which then never ends on its own.
@@ -31,12 +43,15 @@ export class GitHub {
       referrerPolicy: 'no-referrer',
       headers: {
         Accept: accept,
-        Authorization: `Bearer ${this.token}`,
+        Authorization: `Bearer ${token}`,
         'X-GitHub-Api-Version': '2022-11-28',
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
     });
+  }
+
+  async checked(response) {
     if (!response.ok) {
       const detail = await response.json().catch(() => ({}));
       throw new GitHubError(response.status, detail.message || `GitHub answered ${response.status}`);
@@ -50,7 +65,37 @@ export class GitHub {
 
   repos() { return this.json('/user/repos?per_page=100&sort=pushed'); }
 
+  /** The repositories the person gave Pagefold's GitHub App access to. */
+  async installed() {
+    const { installations } = await this.json('/user/installations?per_page=100');
+    const lists = await Promise.all(installations.map((i) => this.json(`/user/installations/${i.id}/repositories?per_page=100`)));
+    return lists.flatMap((l) => l.repositories);
+  }
+
   info() { return this.json(this.root); }
+
+  /** Is there a file or folder at this path? */
+  async exists(path) {
+    try { await this.request(`${this.root}/contents/${encodePath(path)}`); return true; } catch (error) {
+      if (error.status === 404) return false;
+      throw error;
+    }
+  }
+
+  /**
+   * GitHub reports what the person may do, not what the token may do. Storing an empty object that no
+   * commit uses needs the same permission as saving a note, and changes nothing in the repository.
+   */
+  async canWrite() {
+    try {
+      await this.json(`${this.root}/git/blobs`, { method: 'POST', body: { content: '', encoding: 'utf-8' } });
+      return true;
+    } catch (error) {
+      if (error.status === 403 || error.status === 404) return false;
+      if (error.status === 409) return true; // an empty repository has nowhere to store it yet
+      throw error;
+    }
+  }
 
   async tree() {
     const data = await this.json(`${this.root}/git/trees/${encodeURIComponent(this.branch)}?recursive=1`);

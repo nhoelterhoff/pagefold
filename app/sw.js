@@ -3,7 +3,7 @@ const VERSION = 'dev'; // replaced with the commit when the site is deployed
 const CACHE = `pagefold-${VERSION}`;
 const SHELL = [
   './', 'app.css', 'manifest.webmanifest',
-  ...['main', 'reader', 'sync', 'github', 'epub', 'zip', 'xpointer', 'notes', 'lua', 'hash', 'store'].map((n) => `js/${n}.js`),
+  ...['main', 'setup', 'signin', 'auth', 'config', 'ui', 'reader', 'sync', 'github', 'epub', 'zip', 'xpointer', 'notes', 'lua', 'hash', 'store'].map((n) => `js/${n}.js`),
   ...['serif', 'sans'].flatMap((f) => ['400-normal', '400-italic', '700-normal', '700-italic'].map((v) => `fonts/noto-${f}-latin-${v}.woff2`)),
   'fonts/noto-serif-latin-ext-400-normal.woff2',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',

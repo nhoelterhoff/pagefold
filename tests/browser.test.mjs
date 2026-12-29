@@ -7,8 +7,8 @@ import { after, before, test } from 'node:test';
 import playwright from 'playwright';
 import { blobSha, mockGitHub } from './mock-github.mjs';
 
-const OUTER = { width: 466, height: 678 };
-const INNER = { width: 890, height: 626 };
+const OUTER = { width: 382, height: 618 };
+const INNER = { width: 951, height: 620 };
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2' };
 const sample = readFileSync(new URL('fixtures/sample.epub', import.meta.url));
 const NAME = 'Sample.epub';
@@ -59,25 +59,41 @@ async function serveApi(github, t) {
   t.after(() => { api = 'https://api.github.com'; host.closeAllConnections(); host.close(); });
 }
 
+async function connect(page) {
+  await page.click('text="Get started"');
+  await page.click('text="Use a token instead"');
+  await page.fill('#token', 'secret-token');
+  await page.click('text="Connect"');
+  // With books in one repository the app goes straight on.
+  await page.waitForSelector('#library:not([hidden]), .rows');
+  if (await page.isVisible('.rows')) await page.click('.rows button');
+}
+
 async function phone(github, t, serviceWorkers = 'block') {
-  const context = await browser.newContext({ viewport: OUTER, hasTouch: true, serviceWorkers });
+  const page = await visit(github, t, { serviceWorkers });
+  await connect(page);
+  await synced(page);
+  return page;
+}
+
+/** A new phone that has only opened the site. */
+async function visit(github, t, { serviceWorkers = 'block', standalone, userAgent } = {}) {
+  const context = await browser.newContext({ viewport: OUTER, hasTouch: true, serviceWorkers, userAgent });
+  if (standalone !== undefined) await context.addInitScript((value) => Object.defineProperty(Navigator.prototype, 'standalone', { get: () => value, configurable: true }), standalone);
   t.after(() => context.close());
   if (serviceWorkers === 'allow') await serveApi(github, t);
   else await context.route('https://api.github.com/**', github.handler);
+  await context.route(/^https:\/\/pagefold-signin\./, github.relayHandler);
   const page = await context.newPage();
   page.on('pageerror', (error) => {
     // WebKit reports a request that a reload cut off this way. A request that really fails also fails `synced`.
     if (!/due to access control checks/.test(error.message)) assert.fail(error);
   });
   await page.goto(base);
-  await page.fill('#token', 'secret-token');
-  await page.fill('#repo', 'me/library');
-  await page.click('text=Open my library');
-  await synced(page);
   return page;
 }
 
-const synced = (page) => page.waitForFunction(() => document.querySelector('#library small')?.textContent.match(/^Last sync: (?!never)/)
+const synced = (page) => page.waitForFunction(() => document.querySelector('#library header small')?.textContent.startsWith('Synced')
   && !document.querySelector('#library').innerText.includes('Tap to download'));
 const status = (page) => page.textContent('.status');
 
@@ -86,10 +102,12 @@ async function open(page) {
   await page.waitForFunction(() => document.querySelector('.status').textContent && document.querySelector('.flow').style.visibility === '', null, { timeout: 10_000 })
     .catch(async () => assert.fail(`The book did not open: ${await page.textContent('#toast')}`));
   await page.waitForTimeout(400);
+  const guide = page.locator('text="Start reading"');
+  if (await guide.isVisible()) await guide.click();
 }
 
 async function leave(page) {
-  await page.mouse.click(230, 20);
+  await page.mouse.click(190, 20);
   await page.click('[aria-label="Back to library"]');
   await page.waitForSelector('.card');
 }
@@ -112,15 +130,17 @@ const firstWords = (page) => page.evaluate(() => {
 });
 
 async function highlight(page, action) {
-  const box = await page.evaluate(() => {
+  const find = () => page.evaluate(() => {
     const clip = document.querySelector('.clip').getBoundingClientRect();
     const p = [...document.querySelectorAll('.flow p')].find((e) => {
       const r = e.getBoundingClientRect();
       return e.textContent.length > 120 && r.left >= clip.left - 1 && r.right <= clip.right + 1 && r.top > 100 && r.top < 450;
     });
-    const r = p.getBoundingClientRect();
-    return { x: r.left, y: r.top };
+    const r = p?.getBoundingClientRect();
+    return r ? { x: r.left, y: r.top } : null;
   });
+  let box = await find();
+  for (let i = 0; !box && i < 8; i++) { await page.mouse.click(340, 300); await page.waitForTimeout(200); box = await find(); }
   await page.mouse.move(box.x + 30, box.y + 12);
   await page.mouse.down();
   await page.waitForTimeout(450);
@@ -177,7 +197,7 @@ test('resumes from the Kindle and pushes a position the plugin accepts', async (
   }), /^A note/);
   assert.deepEqual(github.writes, [], 'opening a book must not write anything');
 
-  await page.mouse.click(400, 300);
+  await page.mouse.click(340, 300);
   await page.waitForTimeout(200);
   await leave(page);
   await page.waitForTimeout(500);
@@ -206,7 +226,7 @@ test('uses the Kindle backup when the plugin does not share progress yet', async
 test('folding and unfolding keeps the place', async (t) => {
   const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
   await open(page);
-  for (let i = 0; i < 5; i++) { await page.mouse.click(400, 300); await page.waitForTimeout(150); }
+  for (let i = 0; i < 5; i++) { await page.mouse.click(340, 300); await page.waitForTimeout(150); }
   const words = await firstWords(page);
   const label = await status(page);
   for (let i = 0; i < 3; i++) {
@@ -236,7 +256,7 @@ test('highlights and notes go to their own files and survive a second phone', as
   const github = mockGitHub({ [`epubs/${NAME}`]: sample, 'notes/Sample.md': kindleNotes });
   const page = await phone(github, t);
   await open(page);
-  for (let i = 0; i < 3; i++) { await page.mouse.click(400, 300); await page.waitForTimeout(150); }
+  for (let i = 0; i < 3; i++) { await page.mouse.click(340, 300); await page.waitForTimeout(150); }
   await highlight(page, 'Add note');
   await page.fill('textarea', 'Summarize this');
   await page.click('.box >> text="Save"');
@@ -257,7 +277,7 @@ test('highlights and notes go to their own files and survive a second phone', as
   // Another phone adds one of its own without losing the first.
   const second = await phone(github, t);
   await open(second);
-  for (let i = 0; i < 3; i++) { await second.mouse.click(400, 300); await second.waitForTimeout(150); }
+  for (let i = 0; i < 3; i++) { await second.mouse.click(340, 300); await second.waitForTimeout(150); }
   await highlight(second, 'Highlight');
   await leave(second);
   await second.waitForTimeout(800);
@@ -269,7 +289,7 @@ test('reads offline and pushes later', async (t) => {
   const page = await phone(github, t);
   github.offline = true;
   await open(page);
-  for (let i = 0; i < 3; i++) { await page.mouse.click(400, 300); await page.waitForTimeout(150); }
+  for (let i = 0; i < 3; i++) { await page.mouse.click(340, 300); await page.waitForTimeout(150); }
   await highlight(page, 'Highlight');
   await leave(page);
   await page.waitForTimeout(400);
@@ -296,7 +316,7 @@ test('returning to the app fetches the new position and new books', async (t) =>
   const github = mockGitHub({ [`epubs/${NAME}`]: sample });
   const page = await phone(github, t);
   await open(page);
-  await page.mouse.click(400, 300);
+  await page.mouse.click(340, 300);
   await page.waitForTimeout(200);
   await suspend(page, () => {
     assert.equal(github.writes.length, 1, 'leaving the app pushes the position');
@@ -322,22 +342,112 @@ test('a new app version waits until the book is closed', async (t) => {
   await page.waitForFunction(async () => (await caches.keys()).join() === 'pagefold-two');
   await page.waitForTimeout(300);
   assert.equal(await page.evaluate(() => window.sameApp), true, 'reading is not interrupted');
-  await page.mouse.click(230, 20);
+  await page.mouse.click(190, 20);
   await page.click('[aria-label="Back to library"]');
   await page.waitForFunction(() => !window.sameApp && document.querySelector('.card'));
   assert.equal(await cache(), 'pagefold-two');
+});
+
+const SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.1 Mobile/15E148 Safari/604.1';
+
+test('Safari explains the Home Screen first, the installed app does not', async (t) => {
+  const page = await visit(mockGitHub({}), t, { standalone: false, userAgent: SAFARI });
+  await page.waitForSelector('#setup h1');
+  assert.match(await page.innerText('#setup'), /menu button next to the address[\s\S]*Add to Home Screen[\s\S]*Open as Web App/);
+  assert.equal(await page.locator('#setup input').count(), 0);
+  await page.click('text="Continue in the browser instead"');
+  await page.waitForSelector('text="Get started"');
+  const other = await visit(mockGitHub({}), t, { standalone: false, userAgent: SAFARI.replace('Version/27.1', 'CriOS/143.0') });
+  await other.waitForSelector('#setup h1');
+  assert.match(await other.innerText('#setup'), /works best in Safari/);
+  const app = await visit(mockGitHub({}), t, { standalone: true, userAgent: SAFARI });
+  await app.waitForSelector('text="Get started"');
+});
+
+test('signs in with a code and renews the short-lived token', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await visit(github, t);
+  const account = (change) => page.evaluate(async (values) => {
+    const { kv } = await import('./js/store.js');
+    const stored = await kv.get('account');
+    if (values) await kv.set('account', { ...stored, ...values });
+    return stored;
+  }, change);
+  await page.click('text="Get started"');
+  await page.waitForSelector('.code:has-text("ABCD-1234")');
+  await page.waitForTimeout(1500);
+  // iOS may close the app while GitHub is open. The same code still counts.
+  await page.reload();
+  await page.click('text="Get started"');
+  await page.waitForSelector('.code:has-text("ABCD-1234")');
+  assert.equal(github.relay.filter((r) => r === '/device').length, 1);
+  github.allowed = true;
+  await synced(page);
+  assert.equal((await account()).token, 'ghu_1');
+
+  // About to end: one refresh, although a sync makes many requests.
+  await account({ expires: now() + 60 });
+  await page.reload();
+  await synced(page);
+  await page.waitForFunction(async () => (await (await import('./js/store.js')).kv.get('account')).token === 'ghu_2');
+  // Ended early: GitHub's 401 leads to a refresh as well.
+  github.valid = 'something else';
+  await page.click('[aria-label="Sync now"]');
+  await page.waitForFunction(async () => (await (await import('./js/store.js')).kv.get('account')).token === 'ghu_3');
+  assert.equal(github.relay.filter((r) => r === '/token refresh_token').length, 2);
+
+  // Revoked on GitHub: the books stay, and signing in again is enough.
+  Object.assign(github, { valid: 'revoked', refresh: 'revoked' });
+  await page.click('[aria-label="Sync now"]');
+  await page.click('header >> text="Sign in again"');
+  await synced(page);
+  assert.equal(await page.locator('.card').count(), 1);
+  assert.equal((await account()).repo, 'library');
+});
+
+test('asks for the repository when the app has none, or there is a choice', async (t) => {
+  const github = mockGitHub({});
+  Object.assign(github, { repos: [], allowed: true });
+  const page = await visit(github, t);
+  await page.click('text="Get started"');
+  await page.waitForSelector('text="Choose your repository"');
+  github.repos = ['me/library', 'me/other'];
+  await page.click('text="I have done this"');
+  await page.click('.rows >> text="me/library"');
+  await page.waitForSelector('text="No books yet"');
+});
+
+test('says what is wrong with a token', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await visit(github, t);
+  const attempt = async (message) => {
+    await page.fill('#token', 'secret-token');
+    await page.click('text="Connect"');
+    await page.waitForSelector(`.error:has-text("${message}")`);
+  };
+  await page.click('text="Get started"');
+  await page.click('text="Use a token instead"');
+  github.expired = true;
+  await attempt('does not accept this token');
+  Object.assign(github, { expired: false, readOnly: true });
+  await attempt('can read your repository but not save');
+  Object.assign(github, { readOnly: false, offline: true });
+  await attempt('could not be reached');
+  github.offline = false;
+  await page.click('text="Connect"');
+  await synced(page);
 });
 
 test('archiving moves the book in one commit', async (t) => {
   const github = mockGitHub({ [`epubs/${NAME}`]: sample });
   const page = await phone(github, t);
   await open(page);
-  await page.mouse.click(230, 20);
+  await page.mouse.click(190, 20);
   await page.click('.tabs >> text=Go to');
   await page.locator('input[type=range]').fill('1000');
   await page.waitForTimeout(500);
-  await page.mouse.click(230, 200);
-  await page.mouse.click(400, 300);
+  await page.mouse.click(190, 200);
+  await page.mouse.click(340, 300);
   await page.click('.box >> text="Archive"');
   await page.waitForSelector('#toast:has-text("Moved to the archive")');
   assert.ok(github.files.has(`archive/${NAME}`));
