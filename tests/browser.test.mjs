@@ -131,7 +131,7 @@ const firstWords = (page) => page.evaluate(() => {
   return null;
 });
 
-async function highlight(page, action) {
+async function highlight(page, action, watch = async () => {}) {
   const find = () => page.evaluate(() => {
     const clip = document.querySelector('.clip').getBoundingClientRect();
     const p = [...document.querySelectorAll('.flow p')].find((e) => {
@@ -146,7 +146,11 @@ async function highlight(page, action) {
   await page.mouse.move(box.x + 30, box.y + 12);
   await page.mouse.down();
   await page.waitForTimeout(450);
+  await watch();
+  await page.mouse.move(box.x + 160, box.y + 12, { steps: 4 });
+  await watch();
   await page.mouse.move(box.x + 200, box.y + 40, { steps: 4 });
+  await watch();
   await page.mouse.up();
   await page.waitForSelector('.box');
   if (action) await page.click(`.box >> text="${action}"`);
@@ -559,7 +563,11 @@ test('a highlight is drawn on its words, and its ends can be moved', async (t) =
   for (let i = 0; i < 3; i++) { await page.mouse.click(340, 300); await page.waitForTimeout(150); }
   const boxes = (name) => page.evaluate((n) => [...document.querySelectorAll(`.marks .${n} i`)].map((e) => e.getBoundingClientRect()).map((r) => ({ x: r.x, y: r.y, width: r.width, height: r.height })), name);
   const quote = () => page.textContent('.box .quote');
-  await highlight(page, null);
+  // One gesture: the word lights up while the finger is still down, and the marking grows with it.
+  const live = [];
+  await highlight(page, null, async () => live.push((await boxes('selection')).reduce((sum, b) => sum + b.width, 0)));
+  assert.ok(live[0] > 5, 'the pressed word is marked');
+  assert.ok(live[1] > live[0] && live[2] > live[1], `grows while dragging: ${live}`);
   const lines = await boxes('selection');
   assert.ok(lines.length >= 2 && lines.every((l) => l.width > 5 && l.height > 10 && l.height < 40), JSON.stringify(lines));
   const menu = await page.locator('.box').boundingBox();

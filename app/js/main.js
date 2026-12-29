@@ -662,8 +662,8 @@ function gestures(surface) {
   });
 
   surface.addEventListener('pointercancel', () => { stop(); if (start?.selecting) reader.clearSelection(); start = null; });
-  // Two quick taps are two page turns, never iOS's double tap.
-  surface.addEventListener('touchend', (event) => { if (event.cancelable) event.preventDefault(); }, { passive: false });
+  // Two quick taps are two page turns, never iOS's double tap, and a drag only ever marks text or turns the page.
+  for (const type of ['touchmove', 'touchend']) surface.addEventListener(type, (event) => { if (event.cancelable) event.preventDefault(); }, { passive: false });
   surface.addEventListener('contextmenu', (event) => event.preventDefault());
 }
 
