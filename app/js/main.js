@@ -3,6 +3,7 @@ import { GitHub } from './github.js';
 import { randomId } from './hash.js';
 import { stamp } from './notes.js';
 import { DEFAULTS, Reader } from './reader.js';
+import { describeScreen, hasRail, watchScreen } from './screen.js';
 import { closeSetup, setup } from './setup.js';
 import { books, clearAll, files, kv } from './store.js';
 import { Sync } from './sync.js';
@@ -29,17 +30,21 @@ function toast(message, action, run) {
   toastTimer = setTimeout(() => { box.hidden = true; }, action ? 9000 : 3500);
 }
 
-/** With two pages open, a dialog sits on the page that does not hold the selection. */
-function besideRight() {
-  const rect = current && reader.selection?.getBoundingClientRect();
-  return Boolean(rect) && rect.left > innerWidth / 2;
+/** Keeps a dialog off the selected text: on the other page, or at the other end of the only page. */
+function besideSelection() {
+  const lines = current && reader.selection ? reader.linesOf(reader.selection) : [];
+  if (!lines.length) return '';
+  const page = $('.clip').getBoundingClientRect();
+  const middle = (from, to) => (Math.min(...lines.map((l) => l[from])) + Math.max(...lines.map((l) => l[to]))) / 2;
+  if (reader.geometry.cols === 2) return middle('left', 'right') > (page.left + page.right) / 2 ? 'on-left' : '';
+  return middle('top', 'bottom') > (page.top + page.bottom) / 2 ? 'high' : 'low';
 }
 
-function dialog(title, body, buttons, onclose) {
+function dialog(title, body, buttons, onclose, place = besideSelection()) {
   const close = () => { closeLayer(); onclose?.(); };
   layer.replaceChildren(
     h('div', { class: 'scrim', onclick: close }),
-    h('div', { class: `box${besideRight() ? ' on-left' : ''}`, role: 'dialog', 'aria-label': title }, title && h('h2', {}, title), body,
+    h('div', { class: `box ${place}`, role: 'dialog', 'aria-label': title }, title && h('h2', {}, title), body,
       h('div', { class: 'buttons' }, buttons.map(([label, run, primary]) => h('button', {
         class: primary ? 'primary' : '', onclick: () => { close(); run?.(); },
       }, label)))),
@@ -59,6 +64,7 @@ function explain(error) {
 /** First start, or only a new sign-in for the library that is already here. */
 function showSetup(account) {
   $('#library').hidden = true;
+  $('#rail').replaceChildren();
   setup(async (checked) => {
     if (checked) {
       await sync.connect(checked);
@@ -124,18 +130,36 @@ async function showLibrary() {
     $('.shelf').scrollTop = scroll;
   }
   $('#library').hidden = !$('#setup').hidden;
+  if (!$('#library').hidden) libraryRail();
+}
+
+const syncedAt = () => {
+  const last = sync.lastSync && new Date(sync.lastSync);
+  const today = last && last.toDateString() === new Date().toDateString();
+  return last && last.toLocaleString([], today ? { timeStyle: 'short' } : { dateStyle: 'medium', timeStyle: 'short' });
+};
+const openFolder = (name) => () => { folder = name; showLibrary(); };
+
+/** On the iPhone Duo the strip below the clock holds what is in the header elsewhere. */
+function libraryRail() {
+  if (!hasRail()) { $('#rail').replaceChildren(); return; }
+  const item = (name, label, onclick, props = {}) => h('button', { class: 'place', onclick, ...props }, glyph(name), h('small', {}, label));
+  $('#rail').replaceChildren(
+    item('book', 'Books', openFolder('epubs'), { 'aria-pressed': String(folder === 'epubs') }),
+    item('archive', 'Archive', openFolder('archive'), { 'aria-pressed': String(folder === 'archive') }),
+    h('span', { class: 'gap' }),
+    item('sync', sync.running ? 'Syncing…' : sync.lastSync && new Date(sync.lastSync).toDateString() === new Date().toDateString() ? syncedAt() : 'Sync',
+      () => sync.refresh(), { 'aria-label': 'Sync now', disabled: Boolean(sync.running) }),
+    item('more', 'Settings', libraryMenu));
 }
 
 function libraryHeader() {
-  const last = sync.lastSync && new Date(sync.lastSync);
-  const today = last && last.toDateString() === new Date().toDateString();
   const status = sync.running ? 'Syncing…' : sync.error ? explain(sync.error)
-    : last ? `Synced ${last.toLocaleString([], today ? { timeStyle: 'short' } : { dateStyle: 'medium', timeStyle: 'short' })}` : 'Not synced yet';
-  const open = (name) => () => { folder = name; showLibrary(); };
-  return h('header', {},
+    : syncedAt() ? `Synced ${syncedAt()}` : 'Not synced yet';
+  return h('header', { class: sync.error ? 'problem' : '' },
     h('div', { class: 'bar-row' },
       h('div', { class: 'places', role: 'tablist' }, [['epubs', 'Books'], ['archive', 'Archive']].map(([name, label]) => h('button', {
-        role: 'tab', 'aria-selected': String(folder === name), onclick: open(name),
+        role: 'tab', 'aria-selected': String(folder === name), onclick: openFolder(name),
       }, label))),
       icon('sync', 'Sync now', () => sync.refresh(), { disabled: Boolean(sync.running) }),
       icon('more', 'Menu', libraryMenu)),
@@ -149,7 +173,7 @@ const meter = (progress) => h('div', { class: 'meter' }, h('i', { style: `width:
 
 function card(item) {
   const { book, ready, progress, title, about } = item;
-  return h('button', { class: 'card', onclick: () => openBook(book) }, cover(item), progress ? meter(progress) : null, h('strong', {}, title),
+  return h('button', { class: 'card', onclick: () => openBook(book) }, cover(item), progress ? meter(progress) : null, item.url && h('strong', {}, title),
     h('small', {}, !ready ? 'Tap to download' : progress >= 0.995 ? 'Finished' : progress ? `${percent(progress)} read` : about || 'New'));
 }
 
@@ -172,10 +196,13 @@ function libraryMenu() {
   const { owner, repo } = sync.account;
   sheet('Settings', h('div', { class: 'list' },
     item(settings.night ? 'Day mode' : 'Night mode', settings.night ? 'Black text on paper' : 'Light text on black', async () => { await change('night', !settings.night); libraryMenu(); }),
+    item(`Warm light: ${{ off: 'off', evening: 'in the evening', always: 'always' }[settings.warm]}`, 'Takes out blue light. In the evening means from 20:00 to 7:00.', async () => {
+      await change('warm', { off: 'evening', evening: 'always', always: 'off' }[settings.warm]); libraryMenu();
+    }),
     item('How to turn pages and take notes', null, () => { closeLayer(); showGuide(); }),
     item('Sign in again', `Connected to ${owner}/${repo}`, () => { closeLayer(); showSetup(sync.account); }),
     item('Sign out', 'Removes your books and sign-in from this phone', signOut),
-    h('div', { class: 'item' }, h('small', {}, 'Pagefold is free and open source. ', link('https://github.com/nhoelterhoff/pagefold', 'Get help or see the code')))), 'Back to the library');
+    h('div', { class: 'item' }, h('small', {}, 'Pagefold is free and open source. ', link('https://github.com/nhoelterhoff/pagefold', 'Get help or see the code')), h('small', {}, describeScreen()))), 'Back to the library');
 }
 
 async function signOut() {
@@ -301,8 +328,21 @@ function renderStatus(place) {
     h('div', { class: 'text' }, h('span', {}, `${about}${pages} / ${place.pages}`), h('span', {}, percent(place.progress)),
       h('span', {}, `⇒ ${Math.max(0, place.left)}`), h('span', { class: 'chapter' }, place.chapter)),
   );
-  $('.ribbon').classList.toggle('on', reader.bookmarksHere().length > 0);
+  const marked = reader.bookmarksHere().length > 0;
+  $('.ribbon').classList.toggle('on', marked);
+  readerRail(place, pages, marked);
   document.body.classList.toggle('two-up', place.cols === 2);
+}
+
+/** The status bar, menu and bookmark in the strip, so the text gets the full height. The middle turns the page. */
+function readerRail(place, pages, marked) {
+  if (!hasRail()) { $('#rail').replaceChildren(); return; }
+  $('#rail').replaceChildren(
+    icon('more', 'Menu', showMenu),
+    h('button', { class: 'progress', 'aria-label': 'Next page', onclick: () => turn(1) }, settings.footer ? [
+      h('span', { class: 'track' }, h('span', { class: 'bar' }, h('i', { style: `height:${place.progress * 100}%` })), h('span', { class: 'chapter' }, place.chapter)),
+      h('strong', {}, percent(place.progress)), h('small', {}, `${place.exact ? '' : '~'}${pages}`), h('small', {}, `of ${place.pages}`)] : null),
+    icon('place', 'Bookmark this page', toggleBookmark, { 'aria-pressed': String(marked) }));
 }
 
 async function turn(direction) {
@@ -342,8 +382,23 @@ async function change(key, value) {
 
 function applySettings() {
   document.documentElement.classList.toggle('night', settings.night);
-  document.querySelector('meta[name=theme-color]').content = settings.night ? '#000000' : '#f6f5f1';
+  showWarmth();
   view.classList.toggle('no-footer', !settings.footer);
+}
+
+// Each colour is what is left of white. The strongest keeps about a sixth of the blue.
+const WARMTH = { 1: [255, 226, 190], 2: [255, 196, 137], 3: [255, 147, 41] };
+
+function showWarmth() {
+  const hour = new Date().getHours();
+  const on = settings.warm === 'always' || (settings.warm === 'evening' && (hour >= 20 || hour < 7));
+  const light = on ? WARMTH[settings.warmth] : [255, 255, 255];
+  $('#warm').hidden = !on;
+  $('#warm').style.background = `rgb(${light})`;
+  // What iOS paints around the page is not under the filter, so it gets the finished colour.
+  const paper = `#${(settings.night ? [0, 0, 0] : [246, 245, 241]).map((c, i) => Math.round((c * light[i]) / 255).toString(16).padStart(2, '0')).join('')}`;
+  document.documentElement.style.background = paper;
+  $('meta[name=theme-color]').content = paper;
 }
 
 const TABS = {
@@ -361,6 +416,8 @@ const TABS = {
   ],
   Display: () => [
     choice('Night mode', 'night', [[true, 'On'], [false, 'Off']]),
+    choice('Warm light', 'warm', [['off', 'Off'], ['evening', 'Evening'], ['always', 'Always']]),
+    settings.warm !== 'off' && choice('Warmth', 'warmth', [[1, 'Low'], [2, 'Medium'], [3, 'High']]),
     choice('Pictures', 'gray', [[true, 'Gray'], [false, 'Color']]),
     choice('Page turn', 'animate', [[false, 'Instant'], [true, 'Slide']]),
   ],
@@ -397,7 +454,7 @@ function showMenu() {
       h('div', { class: 'tabs' }, [['Contents', showContents], ['Notes', showNotes], ['Search', showSearch], ['Go to', showSkim]]
         .map(([name, run]) => h('button', { onclick: run }, name)))),
     h('div', { class: 'panel down' },
-      h('div', { class: 'options' }, TABS[tab]()),
+      h('div', { class: 'options' }, TABS[tab]().filter(Boolean)),
       h('div', { class: 'tabs', role: 'tablist' }, Object.keys(TABS).map((name) => h('button', {
         role: 'tab', 'aria-selected': String(name === tab), onclick: () => { tab = name; showMenu(); },
       }, name)))),
@@ -491,33 +548,52 @@ function editNote(annotation) {
       save({ ...rest, ...(note ? { note } : {}), id: existing ? annotation.id : randomId(8),
         datetime: existing ? annotation.datetime : stamp(), ...(existing ? { datetime_updated: stamp() } : {}) });
     }, true],
-  ]);
+  ], null, 'high');
   input.focus();
+}
+
+/** Two arrows for each end of the selection. `changed` gets the new text. */
+function ends(changed) {
+  const arrows = (edge, label) => h('div', {}, [[-1, 'back', 'left'], [1, 'next', 'right']].map(([direction, name, side]) => h('button', {
+    'aria-label': `Move the ${edge} ${side}`, onclick: () => { reader.adjust(edge, direction); changed(reader.textOf(reader.selection)); },
+  }, glyph(name))).toSpliced(1, 0, h('small', {}, label)));
+  return h('div', { class: 'ends' }, arrows('start', 'Start'), arrows('end', 'End'));
 }
 
 function selectionMenu() {
   const text = reader.selection && reader.textOf(reader.selection);
   if (!text) { reader.clearSelection(); return; }
-  const annotation = reader.annotate();
+  let annotation = reader.annotate();
   const done = () => reader.clearSelection();
-  dialog('', h('p', { class: 'quote' }, text), [
+  const quote = h('p', { class: 'quote' }, text);
+  const copy = () => quote.textContent;
+  dialog('', h('div', {}, quote, ends((now) => { quote.textContent = now; annotation = reader.annotate(); })), [
     ...(annotation ? [
       ['Highlight', () => save({ ...annotation, id: randomId(8), datetime: stamp() }), true],
       ['Add note', () => editNote(annotation)],
     ] : []),
-    ['Copy', () => navigator.clipboard.writeText(text).then(() => toast('Copied'), () => toast('Copying is not allowed here'))],
-    ['Search', () => showSearch(null, text)],
+    ['Copy', () => navigator.clipboard.writeText(copy()).then(() => toast('Copied'), () => toast('Copying is not allowed here'))],
+    ['Search', () => showSearch(null, copy())],
   ], done);
 }
 
 function annotationMenu(annotation) {
-  dialog(annotation.kindle ? 'Kindle highlight' : 'Highlight', h('div', {}, h('p', { class: 'quote' }, annotation.text), annotation.note ? h('p', {}, annotation.note) : null), [
+  let ended = null;
+  const quote = h('p', { class: 'quote' }, annotation.text);
+  const shown = reader.select(annotation);
+  const change = (now) => { quote.textContent = now; ended = reader.annotate(); };
+  dialog(annotation.kindle ? 'Kindle highlight' : 'Highlight', h('div', {}, quote, annotation.note ? h('p', {}, annotation.note) : null,
+    shown && !annotation.kindle ? ends(change) : null), [
     ...(annotation.kindle ? [['Add my note', () => editNote({ ...annotation, note: '' })]] : [
-      ['Delete', () => save({ ...annotation, deleted: true })],
-      [annotation.note ? 'Edit note' : 'Add note', () => editNote(annotation)],
+      ['Delete', () => { ended = null; save({ ...annotation, deleted: true }); }],
+      [annotation.note ? 'Edit note' : 'Add note', () => { const now = { ...annotation, ...ended }; ended = null; editNote(now); }],
     ]),
-    ['Close', null, true],
-  ]);
+    ['Done', null, true],
+  ], () => {
+    reader.clearSelection();
+    // Runs before the buttons above, so they get the new ends too.
+    if (ended) setTimeout(() => { if (ended) save({ ...annotation, ...ended, datetime_updated: stamp() }); });
+  });
 }
 
 async function toggleBookmark() {
@@ -555,7 +631,9 @@ function gestures(surface) {
     if (start.selecting) {
       reader.extendSelection(x, y);
       // Rest in the bottom right corner to carry a highlight over to the next page.
-      const corner = x > innerWidth * 0.85 && y > innerHeight * 0.85;
+      // KOReader's corner: an eighth of the page each way. Ending a selection near it is fine.
+      const page = $('.clip').getBoundingClientRect();
+      const corner = x > page.right - page.width / 8 && y > page.bottom - page.height / 8;
       if (corner && !cornerTimer) {
         cornerTimer = setTimeout(() => {
           if (reader.page < reader.pages - 1) { moved = true; reader.turnTo(reader.page + 1); }
@@ -584,6 +662,8 @@ function gestures(surface) {
   });
 
   surface.addEventListener('pointercancel', () => { stop(); if (start?.selecting) reader.clearSelection(); start = null; });
+  // Two quick taps are two page turns, never iOS's double tap, and a drag only ever marks text or turns the page.
+  for (const type of ['touchmove', 'touchend']) surface.addEventListener(type, (event) => { if (event.cancelable) event.preventDefault(); }, { passive: false });
   surface.addEventListener('contextmenu', (event) => event.preventDefault());
 }
 
@@ -622,8 +702,11 @@ async function start() {
     } else comeBack();
   });
   window.addEventListener('online', () => { if (sync.account) sync.refresh(); });
-  // iOS pans the page for its keyboard. Undo that when it closes.
-  document.addEventListener('focusout', () => window.scrollTo(0, 0));
+  setInterval(showWarmth, 60_000);
+  watchScreen({
+    changed: () => { if (current && reader.section >= 0 && reader.geometry) renderStatus(reader.location()); else if (!$('#library').hidden) libraryRail(); },
+    swipe: (direction) => { if (current && !layer.childElementCount) turn(direction); },
+  });
 
   if (!sync.account) showSetup();
   else {
@@ -635,6 +718,7 @@ async function start() {
 
 /** iOS wakes the app where it was left, so everything a launch checks is checked here too. */
 async function comeBack() {
+  showWarmth();
   keepAwake();
   registration?.update().catch(() => {});
   if (current) {

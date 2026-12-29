@@ -2,13 +2,13 @@
 
 [![CI](https://github.com/nhoelterhoff/pagefold/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nhoelterhoff/pagefold/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A reader for iPhone that shares its books, reading position and notes with KOReader through GitHub. It works with a library synced by [githubsync.koplugin](https://github.com/nhoelterhoff/githubsync.koplugin), looks and behaves like KOReader on an e-reader, and is laid out for the iPhone Duo: one page on the outer display, two pages around the fold on the inner one.
+A reader for iPhone that shares its books, reading position and notes with KOReader through GitHub. It works with a library synced by [githubsync.koplugin](https://github.com/nhoelterhoff/githubsync.koplugin), looks and behaves like KOReader on an e-reader, and is laid out for the iPhone Duo: one page on the outer display, two pages on the inner one, and buttons and progress in the strip beside the clock. Night mode and a warm light without most of the blue help in the evening.
 
 ![Two pages side by side on the inner display](docs/inner.png)
 
 ![The library and one page on the outer display](docs/outer.png)
 
-**Status:** new. It is tested on Safari's engine, but not yet on a physical iPhone Duo. Pagefold is an independent project and is not part of KOReader.
+**Status:** new. It is tested on Safari's engine and in use on an iPhone Duo. Pagefold is an independent project and is not part of KOReader.
 
 ## Set up
 

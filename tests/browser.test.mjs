@@ -77,9 +77,11 @@ async function phone(github, t, serviceWorkers = 'block') {
 }
 
 /** A new phone that has only opened the site. */
-async function visit(github, t, { serviceWorkers = 'block', standalone, userAgent } = {}) {
-  const context = await browser.newContext({ viewport: OUTER, hasTouch: true, serviceWorkers, userAgent });
+async function visit(github, t, { serviceWorkers = 'block', standalone, userAgent, screenWidth, ...options } = {}) {
+  const context = await browser.newContext({ viewport: OUTER, hasTouch: true, serviceWorkers, userAgent, ...options });
   if (standalone !== undefined) await context.addInitScript((value) => Object.defineProperty(Navigator.prototype, 'standalone', { get: () => value, configurable: true }), standalone);
+  // Playwright changes the screen along with the page. iOS reports the outer screen for both displays.
+  if (screenWidth) await context.addInitScript((value) => Object.defineProperty(Screen.prototype, 'width', { get: () => value }), screenWidth);
   t.after(() => context.close());
   if (serviceWorkers === 'allow') await serveApi(github, t);
   else await context.route('https://api.github.com/**', github.handler);
@@ -129,7 +131,7 @@ const firstWords = (page) => page.evaluate(() => {
   return null;
 });
 
-async function highlight(page, action) {
+async function highlight(page, action, watch = async () => {}) {
   const find = () => page.evaluate(() => {
     const clip = document.querySelector('.clip').getBoundingClientRect();
     const p = [...document.querySelectorAll('.flow p')].find((e) => {
@@ -144,9 +146,14 @@ async function highlight(page, action) {
   await page.mouse.move(box.x + 30, box.y + 12);
   await page.mouse.down();
   await page.waitForTimeout(450);
+  await watch();
+  await page.mouse.move(box.x + 160, box.y + 12, { steps: 4 });
+  await watch();
   await page.mouse.move(box.x + 200, box.y + 40, { steps: 4 });
+  await watch();
   await page.mouse.up();
-  await page.click(`.box >> text="${action}"`);
+  await page.waitForSelector('.box');
+  if (action) await page.click(`.box >> text="${action}"`);
 }
 
 test('positions match KOReader', async (t) => {
@@ -480,4 +487,160 @@ test('a book cannot run code or load anything from the network', async (t) => {
   assert.equal(left[0], undefined);
   assert.doesNotMatch(left[1].replace(/data-href="[^"]*"/g, ''), /evil|javascript:|onload|onerror/);
   assert.deepEqual(requests, []);
+});
+
+/** The installed app on iOS 27.2: the screen is 466 wide, the page gets 382, and touches beyond that reach only the root. */
+async function duo(github, t) {
+  const page = await visit(github, t, { standalone: true, isMobile: true, viewport: { width: 382, height: 678 }, screenWidth: 466 });
+  await page.waitForSelector('html.taken.rail', { state: 'attached' });
+  await connect(page);
+  await synced(page);
+  return page;
+}
+const touchStrip = (page, label, dx = 0) => page.evaluate(([name, move]) => {
+  const button = [...document.querySelectorAll('#rail button')].find((b) => (b.ariaLabel ?? b.textContent) === name);
+  const { left, top, width, height } = button.getBoundingClientRect();
+  const [x, y] = [left + width / 2, top + height / 2];
+  const send = (type, clientX) => document.documentElement.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, clientX, clientY: y }));
+  send('pointerdown', x);
+  send('pointerup', x + move);
+}, [label, dx]);
+
+test('uses the strip beside the clock on the iPhone Duo', async (t) => {
+  const page = await duo(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  assert.equal(await page.evaluate(() => document.documentElement.clientWidth), 466);
+  assert.ok(await page.evaluate(() => document.querySelector('#rail').getBoundingClientRect().top >= 172), 'the clock stays clear');
+  await touchStrip(page, 'Archive');
+  await page.waitForSelector('.empty:has-text("archive appear here")');
+  await touchStrip(page, 'Books');
+  await open(page);
+  const page0 = await firstWords(page);
+  await touchStrip(page, 'Next page');
+  await page.waitForTimeout(200);
+  const page1 = await firstWords(page);
+  assert.notEqual(page1, page0);
+  await touchStrip(page, 'Next page', -120); // a swipe that starts at the edge
+  await page.waitForTimeout(200);
+  assert.notEqual(await firstWords(page), page1);
+  await touchStrip(page, 'Bookmark this page');
+  await page.waitForSelector('#rail [aria-label="Bookmark this page"][aria-pressed=true]', { state: 'attached' });
+  await touchStrip(page, 'Menu');
+  await page.waitForSelector('.panel.up');
+  // Nothing in the strip answers while a menu covers it.
+  await touchStrip(page, 'Next page');
+  await page.click('[aria-label="Back to library"]');
+  await page.waitForSelector('.card');
+  // Unfolded, the page gives the strip back and takes the new size.
+  await page.setViewportSize({ width: 867, height: 669 });
+  await page.waitForSelector('html:not(.taken):not(.rail)', { state: 'attached' });
+  await page.waitForFunction(() => document.documentElement.clientWidth === 867 && getComputedStyle(document.querySelector('#rail')).display === 'none');
+  await page.setViewportSize({ width: 382, height: 678 });
+  await page.waitForFunction(() => document.documentElement.clientWidth === 466 && document.querySelector('html.taken.rail'));
+});
+
+test('quick taps turn pages and nothing moves the app', async (t) => {
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await open(page);
+  const before = await status(page);
+  await page.touchscreen.tap(250, 300);
+  await page.touchscreen.tap(250, 300);
+  await page.waitForTimeout(300);
+  const number = (text) => Number(text.match(/\d+/)[0]);
+  assert.equal(number(await status(page)), number(before) + 2);
+  // iOS can move the page as a whole. The app moves it back.
+  await page.evaluate(() => {
+    document.documentElement.style.cssText += ';overflow:auto';
+    document.body.style.marginBottom = '400px';
+    window.scrollTo(0, 300);
+  });
+  await page.waitForFunction(() => window.scrollY === 0);
+});
+
+test('a highlight is drawn on its words, and its ends can be moved', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await phone(github, t);
+  await open(page);
+  for (let i = 0; i < 3; i++) { await page.mouse.click(340, 300); await page.waitForTimeout(150); }
+  const boxes = (name) => page.evaluate((n) => [...document.querySelectorAll(`.marks .${n} i`)].map((e) => e.getBoundingClientRect()).map((r) => ({ x: r.x, y: r.y, width: r.width, height: r.height })), name);
+  const quote = () => page.textContent('.box .quote');
+  // One gesture: the word lights up while the finger is still down, and the marking grows with it.
+  const live = [];
+  await highlight(page, null, async () => live.push((await boxes('selection')).reduce((sum, b) => sum + b.width, 0)));
+  assert.ok(live[0] > 5, 'the pressed word is marked');
+  assert.ok(live[1] > live[0] && live[2] > live[1], `grows while dragging: ${live}`);
+  const lines = await boxes('selection');
+  assert.ok(lines.length >= 2 && lines.every((l) => l.width > 5 && l.height > 10 && l.height < 40), JSON.stringify(lines));
+  const menu = await page.locator('.box').boundingBox();
+  assert.ok(lines.every((l) => l.y + l.height <= menu.y || l.y >= menu.y + menu.height), 'the menu leaves the words visible');
+  const text = await quote();
+  await page.click('[aria-label="Move the end right"]');
+  const longer = await quote();
+  assert.ok(longer.startsWith(text) && longer.length > text.length);
+  await page.click('[aria-label="Move the end left"]');
+  assert.equal(await quote(), text);
+  await page.click('.box >> text="Highlight"');
+  await page.waitForFunction(() => document.querySelectorAll('.marks .highlight i').length && !document.querySelectorAll('.marks .selection i').length);
+
+  // The highlight itself opens the menu, and does not turn the page.
+  const [first] = await boxes('highlight');
+  await page.touchscreen.tap(first.x + first.width / 2, first.y + first.height / 2);
+  await page.click('[aria-label="Move the start right"]');
+  const shorter = await quote();
+  assert.ok(text.endsWith(shorter) && shorter.length < text.length);
+  await page.click('.box >> text="Done"');
+  await page.waitForTimeout(200);
+  await leave(page);
+  await page.waitForTimeout(800);
+  const stored = () => JSON.parse(github.text(`metadata/annotations/${SHA}/iphone.json`)).annotations;
+  assert.deepEqual(stored().map((a) => a.text), [shorter]);
+  assert.ok(github.text('notes/Sample.iphone.md').includes(shorter.slice(0, 20)));
+
+  await open(page);
+  const [again] = await boxes('highlight');
+  await page.touchscreen.tap(again.x + again.width / 2, again.y + again.height / 2);
+  await page.click('.box >> text="Delete"');
+  await page.waitForFunction(() => !document.querySelector('.marks .highlight i'));
+});
+
+test('long chapters continue on the next page, with no text cut off', async (t) => {
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await open(page);
+  for (const [size, columns] of [[OUTER, 1], [INNER, 2]]) {
+    await page.setViewportSize(size);
+    await page.waitForFunction((n) => (document.querySelector('.surface.two') ? 2 : 1) === n, columns);
+    await page.waitForTimeout(300);
+    let widest = 1;
+    for (let i = 0; i < 4; i++) {
+      const found = await page.evaluate(() => {
+        const flow = document.querySelector('.flow').getBoundingClientRect();
+        const boxes = [...document.querySelectorAll('.flow p')].flatMap((p) => [...p.getClientRects()]).filter((r) => r.width);
+        return { cut: boxes.filter((r) => r.bottom > flow.bottom + 1).length, lefts: new Set(boxes.map((r) => Math.round((r.left - flow.left) / (parseFloat(getComputedStyle(document.querySelector('.flow')).columnWidth))))).size };
+      });
+      assert.equal(found.cut, 0, 'text below the page');
+      widest = Math.max(widest, found.lefts);
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(200);
+    }
+    assert.ok(widest > 1, 'a chapter has several pages');
+  }
+});
+
+test('warm light takes out blue, always or in the evening', async (t) => {
+  const page = await visit(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await page.clock.setFixedTime(new Date(2026, 11, 29, 15));
+  await connect(page);
+  await synced(page);
+  const warm = () => page.evaluate(() => !document.querySelector('#warm').hidden);
+  await page.click('[aria-label="Menu"]');
+  assert.equal(await warm(), false);
+  await page.click('text="Warm light: off"');
+  await page.waitForSelector('text="Warm light: in the evening"');
+  assert.equal(await warm(), false, 'not in the afternoon');
+  await page.clock.setFixedTime(new Date(2026, 11, 29, 21));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForFunction(() => !document.querySelector('#warm').hidden);
+  assert.equal(await page.getAttribute('meta[name=theme-color]', 'content'), '#f6bc81');
+  await page.click('text="Warm light: in the evening"');
+  await page.click('text="Warm light: always"');
+  await page.waitForFunction(() => document.querySelector('#warm').hidden);
 });

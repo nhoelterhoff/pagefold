@@ -1,0 +1,140 @@
+// The iPhone Duo's screen. iOS keeps a strip on the right for the clock, 84 points wide. Only its top is
+// in use, so the app puts buttons and progress in the rest.
+//
+// iOS 27.1 reports the strip as a safe area. Later versions leave it out of an installed app's page
+// instead. A page that asks for the full width gets it back, but iOS then sends touches in the strip to
+// the root element, without a click, so those are passed on to the buttons here.
+import { installed } from './setup.js';
+
+const root = document.documentElement;
+const meta = document.querySelector('meta[name=viewport]');
+const ordinary = meta.content;
+const visual = window.visualViewport;
+const frames = () => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
+
+const probe = document.createElement('div');
+probe.style.cssText = 'position:fixed;visibility:hidden;padding-right:env(safe-area-inset-right,0px)';
+
+let taken = 0; // width of the strip the page asked for
+let seen = '';
+let refused = '';
+
+export const strip = () => parseFloat(getComputedStyle(root).getPropertyValue('--strip')) || 0;
+export const hasRail = () => root.classList.contains('rail');
+export const describeScreen = () => `Screen ${screen.width} × ${screen.height}, page ${root.clientWidth} × ${root.clientHeight}, side strip ${strip()}${taken ? ' (added)' : ''}`;
+
+const reported = () => parseFloat(getComputedStyle(probe).paddingRight) || 0;
+
+function leftOut() {
+  if (!installed() || reported()) return 0;
+  const { clientWidth: width, clientHeight: height } = root;
+  const gap = screen.width - width;
+  return screen.width <= 600 && height > width && gap >= 60 && gap <= 120 ? gap : 0;
+}
+
+/** What tells the displays apart. The keyboard and the page's own width do not change it. */
+const display = () => [screen.width, Math.round((visual?.width ?? innerWidth) * (visual?.scale ?? 1)), matchMedia('(orientation: portrait)').matches].join();
+
+/** Asks for the strip, if iOS leaves one out right now. */
+function claim(changed) {
+  if (taken || !(taken = leftOut())) return;
+  const height = root.clientHeight; // a width alone would keep the screen's shape and leave room to scroll
+  meta.content = ordinary.replace('width=device-width', `width=${screen.width}, height=${height}`);
+  const mine = seen;
+  frames().then(() => {
+    if (mine !== seen || !taken || root.clientWidth === screen.width) return;
+    taken = 0; // this iOS version does not give the strip
+    refused = seen;
+    meta.content = ordinary;
+    apply(changed);
+  });
+}
+
+function fit(changed) {
+  if (display() !== seen) {
+    seen = display();
+    taken = 0;
+    if (meta.content !== ordinary) meta.content = ordinary;
+    claim(changed);
+    // While the phone folds, the new size can arrive a little after the event.
+    const mine = seen;
+    for (const wait of [100, 400, 1000]) setTimeout(() => { if (mine === seen && refused !== seen && display() === seen) { claim(changed); apply(changed); } }, wait);
+  }
+  apply(changed);
+}
+
+function apply(changed) {
+  const width = taken || reported();
+  const rail = width >= 60 && root.clientHeight >= 500;
+  const before = `${strip()} ${hasRail()} ${root.classList.contains('taken')}`;
+  root.style.setProperty('--strip', `${width}px`);
+  root.classList.toggle('rail', rail);
+  root.classList.toggle('taken', taken > 0);
+  if (before !== `${width} ${rail} ${taken > 0}`) changed();
+}
+
+const editing = () => document.activeElement?.matches('textarea, input:not([type=range])');
+const displaced = () => Boolean(Math.round(scrollX) || Math.round(scrollY) || Math.round(visual?.offsetLeft ?? 0) || Math.round(visual?.offsetTop ?? 0));
+
+/** The app never scrolls as a whole. Whatever moved it (a double tap, the keyboard), move it back. */
+let settling = false;
+async function settle() {
+  if (settling || !displaced() || (visual?.scale ?? 1) > 1.01) return;
+  if (editing()) { if (scrollX) scrollTo(0, scrollY); return; }
+  settling = true;
+  scrollTo(0, 0);
+  await frames();
+  if (displaced() && !editing()) {
+    // iOS can hold on to the offset. A new viewport size makes it let go.
+    const content = meta.content;
+    meta.content = taken ? ordinary : `${ordinary}, height=${root.clientHeight}`;
+    await frames();
+    meta.content = content;
+    scrollTo(0, 0);
+  }
+  settling = false;
+}
+
+/** `changed` runs when the strip comes or goes, `swipe` for a sideways swipe that starts in it. */
+export function watchScreen({ changed, swipe }) {
+  document.body.append(probe);
+  const update = () => fit(changed);
+  addEventListener('resize', update);
+  visual?.addEventListener('resize', () => { update(); settle(); });
+  visual?.addEventListener('scroll', settle);
+  addEventListener('scroll', settle);
+  document.addEventListener('focusout', () => setTimeout(settle, 50));
+  update();
+
+  let start = null;
+  const lost = (event) => taken > 0 && [root, document.body, document].includes(event.target);
+  const inside = (event) => strip() > 0 && event.clientX >= root.clientWidth - strip();
+  addEventListener('pointerdown', (event) => {
+    start = event.isPrimary && !event.button && inside(event) ? { x: event.clientX, y: event.clientY, lost: lost(event) } : null;
+  }, true);
+  addEventListener('pointercancel', () => { start = null; }, true);
+  addEventListener('pointerup', (event) => {
+    if (!start || !event.isPrimary) return;
+    const from = start;
+    start = null;
+    const [dx, dy] = [event.clientX - from.x, event.clientY - from.y];
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      const swallow = (click) => { click.stopPropagation(); click.preventDefault(); };
+      addEventListener('click', swallow, { capture: true, once: true });
+      setTimeout(() => removeEventListener('click', swallow, true), 60);
+      swipe(dx < 0 ? 1 : -1);
+    } else if (from.lost && Math.hypot(dx, dy) <= 14) press(from);
+  }, true);
+  // Without this, iOS would also pan the page or wait for a second tap.
+  for (const type of ['touchmove', 'touchend']) addEventListener(type, (event) => { if (lost(event) && event.cancelable) event.preventDefault(); }, { capture: true, passive: false });
+}
+
+/** The topmost button at this point, found by its place because iOS does not look for it. */
+function press({ x, y }) {
+  const layer = document.querySelector('#layer');
+  const top = layer.childElementCount ? layer : document.querySelector('#rail');
+  [...top.querySelectorAll('button, .scrim, .panel, .sheet, .guide')].reverse().find((element) => {
+    const box = element.getBoundingClientRect();
+    return box.width && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  })?.click();
+}
