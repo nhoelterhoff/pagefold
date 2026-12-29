@@ -339,7 +339,9 @@ test('a new app version waits until the book is closed', async (t) => {
   await open(page);
   await page.evaluate(() => { window.sameApp = true; });
   await suspend(page, () => { version = 'two'; });
-  await page.waitForFunction(async () => (await caches.keys()).join() === 'pagefold-two');
+  const cached = () => page.evaluate(async () => (await caches.keys()).join()).catch(() => ''); // the update reloads the page
+  for (let i = 0; i < 100 && await cached() !== 'pagefold-two'; i++) await page.waitForTimeout(100);
+  assert.equal(await cached(), 'pagefold-two');
   await page.waitForTimeout(300);
   assert.equal(await page.evaluate(() => window.sameApp), true, 'reading is not interrupted');
   await page.mouse.click(190, 20);
@@ -373,6 +375,11 @@ test('signs in with a code and renews the short-lived token', async (t) => {
     if (values) await kv.set('account', { ...stored, ...values });
     return stored;
   }, change);
+  // waitForFunction takes a promise for a true answer, so this asks again itself.
+  const renewed = async (token) => {
+    for (let i = 0; i < 100 && (await account()).token !== token; i++) await page.waitForTimeout(100);
+    assert.equal((await account()).token, token);
+  };
   await page.click('text="Get started"');
   await page.waitForSelector('.code:has-text("ABCD-1234")');
   await page.waitForTimeout(1500);
@@ -389,11 +396,11 @@ test('signs in with a code and renews the short-lived token', async (t) => {
   await account({ expires: now() + 60 });
   await page.reload();
   await synced(page);
-  await page.waitForFunction(async () => (await (await import('./js/store.js')).kv.get('account')).token === 'ghu_2');
+  await renewed('ghu_2');
   // Ended early: GitHub's 401 leads to a refresh as well.
   github.valid = 'something else';
   await page.click('[aria-label="Sync now"]');
-  await page.waitForFunction(async () => (await (await import('./js/store.js')).kv.get('account')).token === 'ghu_3');
+  await renewed('ghu_3');
   assert.equal(github.relay.filter((r) => r === '/token refresh_token').length, 2);
 
   // Revoked on GitHub: the books stay, and signing in again is enough.
