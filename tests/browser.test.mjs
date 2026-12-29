@@ -18,12 +18,14 @@ const now = () => Math.floor(Date.now() / 1000);
 let server;
 let browser;
 let base;
+let version = 'one';
 
 before(async () => {
   server = createServer((request, response) => {
     const path = new URL(request.url, 'http://x').pathname;
     try {
-      const file = readFileSync(new URL(`../app${path === '/' ? '/index.html' : path}`, import.meta.url));
+      let file = readFileSync(new URL(`../app${path === '/' ? '/index.html' : path}`, import.meta.url));
+      if (path === '/sw.js') file = file.toString().replace("'dev'", `'${version}'`);
       response.writeHead(200, { 'content-type': TYPES[extname(path) || '.html'] ?? 'application/octet-stream' }).end(file);
     } catch { response.writeHead(404).end(); }
   });
@@ -33,8 +35,8 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); });
 
-async function phone(github, t) {
-  const context = await browser.newContext({ viewport: OUTER, hasTouch: true, serviceWorkers: 'block' });
+async function phone(github, t, serviceWorkers = 'block') {
+  const context = await browser.newContext({ viewport: OUTER, hasTouch: true, serviceWorkers });
   t.after(() => context.close());
   await context.route('https://api.github.com/**', github.handler);
   const page = await context.newPage();
@@ -132,14 +134,18 @@ test('resumes from the Kindle and pushes a position the plugin accepts', async (
   const github = mockGitHub({
     [`epubs/${NAME}`]: sample,
     [`metadata/progress/${SHA}/${KINDLE}.json`]: JSON.stringify({
-      schema: 1, source: 'KOReader', contentSHA: SHA, timestamp: now() - 60, progress: 0.5, xpointer: '/body/DocFragment[4]/body/p[4]/text().0',
+      schema: 1, source: 'KOReader', contentSHA: SHA, timestamp: now() - 60, progress: 0.5, xpointer: '/body/DocFragment[4]/body/p[3]/text().0',
     }),
   });
   const page = await phone(github, t);
   await open(page);
   await page.waitForSelector('#toast:has-text("from your e-reader")');
-  const section = await page.evaluate(() => document.querySelector('.flow h1, .flow h2')?.textContent);
-  assert.ok(section);
+  assert.match(await page.textContent('#toast'), /Resumed at/);
+  assert.match(await page.evaluate(() => {
+    const p = [...document.querySelectorAll('.flow p')].find((e) => e.textContent.startsWith('A note does not have to be'));
+    const { left } = p.getClientRects()[0];
+    return left >= 0 && left < innerWidth ? p.textContent : 'not on this page';
+  }), /^A note/);
   assert.deepEqual(github.writes, [], 'opening a book must not write anything');
 
   await page.mouse.click(400, 300);
@@ -161,7 +167,7 @@ test('uses the Kindle backup when the plugin does not share progress yet', async
   const github = mockGitHub({
     [`epubs/${NAME}`]: sample,
     'metadata/Sample.metadata.lua': `return { ["doc_path"] = "/mnt/us/documents/Daily/${NAME}", ["percent_finished"] = 0.5,
-      ["last_xpointer"] = "/body/DocFragment[4]/body/p[4]/text().0", ["annotations"] = {} }`,
+      ["last_xpointer"] = "/body/DocFragment[4]/body/p[3]/text().0", ["annotations"] = {} }`,
   });
   const page = await phone(github, t);
   await open(page);
@@ -243,6 +249,54 @@ test('reads offline and pushes later', async (t) => {
   await page.click('[aria-label="Sync now"]');
   await page.waitForTimeout(1000);
   assert.equal(github.writes.length, 3);
+});
+
+/** iOS suspends the app and later wakes the same page. */
+async function suspend(page, meanwhile) {
+  const show = (hidden) => page.evaluate((value) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  await show(true);
+  await page.waitForTimeout(400);
+  await meanwhile();
+  await show(false);
+}
+
+test('returning to the app fetches the new position and new books', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await phone(github, t);
+  await open(page);
+  await page.mouse.click(400, 300);
+  await page.waitForTimeout(200);
+  await suspend(page, () => {
+    assert.equal(github.writes.length, 1, 'leaving the app pushes the position');
+    github.files.set(`metadata/progress/${SHA}/${KINDLE}.json`, Buffer.from(JSON.stringify({
+      schema: 1, source: 'KOReader', contentSHA: SHA, timestamp: now() + 5, progress: 0.5, xpointer: '/body/DocFragment[4]/body/p[3]/text().0',
+    })));
+    github.files.set('epubs/New.epub', readFileSync(new URL('fixtures/positions.epub', import.meta.url)));
+  });
+  await page.waitForSelector('#toast:has-text("Resumed at 50%")');
+  await page.waitForTimeout(500);
+  await leave(page);
+  await page.waitForFunction(() => document.querySelectorAll('.card').length === 2);
+});
+
+test('a new app version waits until the book is closed', async (t) => {
+  version = 'one';
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t, 'allow');
+  const cache = () => page.evaluate(async () => (await caches.keys()).join());
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  await open(page);
+  await page.evaluate(() => { window.sameApp = true; });
+  await suspend(page, () => { version = 'two'; });
+  await page.waitForFunction(async () => (await caches.keys()).join() === 'pagefold-two');
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => window.sameApp), true, 'reading is not interrupted');
+  await page.mouse.click(230, 20);
+  await page.click('[aria-label="Back to library"]');
+  await page.waitForFunction(() => !window.sameApp && document.querySelector('.card'));
+  assert.equal(await cache(), 'pagefold-two');
 });
 
 test('archiving moves the book in one commit', async (t) => {

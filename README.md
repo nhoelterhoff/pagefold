@@ -21,6 +21,14 @@ The token is stored on the phone and is sent only to `api.github.com`. The page'
 | Hold a word, then drag | Highlight, add a note, copy or search |
 | Hold in the bottom right corner while dragging | Continue the highlight on the next page |
 
+## Staying up to date
+
+iOS gives web apps no background sync, so Pagefold catches up whenever it is on screen:
+
+- **On launch and on every return**, it fetches new books and the newest position. If the e-reader is ahead, the open book moves there, and **Go back** undoes it.
+- **While reading**, notes are pushed after five seconds and the position every two minutes, and again when you leave the app. Offline changes wait for the next connection.
+- **New versions of the app** install themselves and take over when no book is open.
+
 ## What is synced
 
 | Path in the reading repository | Use |

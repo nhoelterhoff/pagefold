@@ -76,7 +76,7 @@ function explain(error) {
   if (error.status === 401) return 'GitHub no longer accepts your token. Sign out and add a new one.';
   if (error.status === 403) return `GitHub refused access: ${error.message}`;
   if (error.status === 404) return 'GitHub cannot find that repository with this token.';
-  if (error instanceof TypeError) return 'GitHub could not be reached. Changes stay on this phone until the next sync.';
+  if (error instanceof TypeError || error.name === 'TimeoutError') return 'GitHub could not be reached. Changes stay on this phone until the next sync.';
   return error.message;
 }
 
@@ -247,7 +247,9 @@ async function openBook(book) {
 const deviceName = (position) => (position.source === 'KOReader' ? 'your e-reader' : 'your other iPhone');
 
 function resumed(position, how = 'exact') {
-  toast(`${how === 'approximate' ? 'Resumed near' : 'Resumed at'} ${percent(position.progress)} from ${deviceName(position)}`);
+  const message = `${how === 'approximate' ? 'Resumed near' : 'Resumed at'} ${percent(position.progress)} from ${deviceName(position)}`;
+  if (reader.history.length) toast(message, 'Go back', () => { moved = true; reader.back(); });
+  else toast(message);
 }
 
 async function checkOtherDevices(since, manual = false) {
@@ -279,9 +281,11 @@ async function closeBook() {
   closeLayer();
   $('#toast').hidden = true;
   clearTimeout(pushTimer);
+  pushTimer = null;
   current = null;
   view.hidden = true;
   reader.close();
+  if (updateReady) { await sync.push(sha).catch(() => {}); location.reload(); return; }
   await showLibrary();
   if (sha) sync.push(sha).catch(() => {}).finally(() => { if (!current) showLibrary(); });
 }
@@ -291,8 +295,8 @@ function onPage(place) {
   if (!current || !moved) return;
   const { sha } = current;
   sync.savePosition(sha, reader.position());
-  clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => sync.push(sha).catch(() => {}), 45_000);
+  // Every push is a commit, so page turns are collected for two minutes. Leaving the app pushes at once.
+  pushTimer ??= setTimeout(() => { pushTimer = null; sync.push(sha).catch(() => {}); }, 120_000);
 }
 
 function renderStatus(place) {
@@ -621,11 +625,7 @@ async function start() {
     if (!sync.account) return;
     if (document.hidden) {
       if (current) sync.push(current.sha, true).catch(() => {}); // anything that fails stays queued
-      return;
-    }
-    keepAwake();
-    if (current) checkOtherDevices(0);
-    else sync.refresh();
+    } else comeBack();
   });
   window.addEventListener('online', () => { if (sync.account) sync.refresh(); });
   // iOS pans the page for its keyboard. Undo that when it closes.
@@ -636,7 +636,33 @@ async function start() {
     await showLibrary();
     sync.refresh();
   }
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  watchForUpdates();
+}
+
+/** iOS wakes the app where it was left, so everything a launch checks is checked here too. */
+async function comeBack() {
+  keepAwake();
+  registration?.update().catch(() => {});
+  if (current) {
+    moved = false; // someone returning wants the newest position, not an offer of it
+    await checkOtherDevices(0);
+  }
+  await sync.refresh();
+}
+
+let registration;
+let updateReady = false;
+
+/** Loads a new version of the app as soon as no book, dialog or form is open. */
+async function watchForUpdates() {
+  if (!('serviceWorker' in navigator)) return;
+  let installed = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!installed) { installed = true; return; } // the very first install is not an update
+    updateReady = true;
+    if (!current && !layer.childElementCount && $('#setup').hidden) location.reload();
+  });
+  registration = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => null);
 }
 
 start();

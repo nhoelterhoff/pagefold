@@ -20,10 +20,12 @@ export class GitHub {
     Object.assign(this, { token, owner, repo, branch, api });
   }
 
-  async request(path, { method = 'GET', body, accept = 'application/vnd.github+json', keepalive = false } = {}) {
+  async request(path, { method = 'GET', body, accept = 'application/vnd.github+json', keepalive = false, timeout = 30_000 } = {}) {
     const response = await fetch(this.api + path, {
       method,
       keepalive,
+      // iOS can suspend the app in the middle of a request, which then never ends on its own.
+      signal: AbortSignal.timeout(timeout),
       cache: 'no-store', // GitHub lets browsers reuse answers for a minute, which hides a fresh Kindle sync
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
@@ -57,7 +59,7 @@ export class GitHub {
   }
 
   async blob(sha) {
-    const response = await this.request(`${this.root}/git/blobs/${sha}`, { accept: 'application/vnd.github.raw+json' });
+    const response = await this.request(`${this.root}/git/blobs/${sha}`, { accept: 'application/vnd.github.raw+json', timeout: 180_000 });
     return response.arrayBuffer();
   }
 
