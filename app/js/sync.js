@@ -5,6 +5,7 @@
 //         metadata/annotations/<sha>/iphone.json       this app's highlights, notes and bookmarks
 //         notes/<book>.iphone.md                       the same as Markdown, format of notes_export.lua
 // Files the Kindle writes are never changed.
+import { Session } from './auth.js';
 import { GitHub, GitHubError } from './github.js';
 import { gitBlobSha, randomId } from './hash.js';
 import { luaList, parseLua } from './lua.js';
@@ -41,17 +42,23 @@ export class Sync extends EventTarget {
     if (!this.device) await kv.set('device', this.device = randomId());
     this.remote = await kv.get('remote') ?? [];
     this.lastSync = await kv.get('lastSync') ?? null;
-    if (this.account) this.github = new GitHub(this.account);
+    if (this.account) this.useAccount();
     this.index();
   }
 
   async connect(account) {
-    this.github = new GitHub(account);
+    this.github = new GitHub({ ...account, session: new Session(account) });
     const info = await this.github.info();
     if (info.permissions && !info.permissions.push) throw new Error('This token can only read. Allow Contents: Read and write.');
     this.account = { ...account, owner: info.owner.login, repo: info.name, branch: info.default_branch };
-    this.github = new GitHub(this.account);
     await kv.set('account', this.account);
+    this.useAccount();
+  }
+
+  useAccount() {
+    this.github = new GitHub({ ...this.account, session: new Session(this.account, async (account) => {
+      if (await kv.get('account')) await kv.set('account', account); // not after signing out
+    }) });
   }
 
   index() {
@@ -88,6 +95,7 @@ export class Sync extends EventTarget {
       this.changed();
       await this.pushAll();
       await this.loadSidecars();
+      await this.loadPositions();
       for (const book of this.library()) {
         if (!await files.get(book.sha).then(Boolean)) { await this.download(book.sha); this.changed(); }
       }
@@ -151,23 +159,43 @@ export class Sync extends EventTarget {
     return (await sidecars.all()).filter((s) => s.name === name).sort((a, b) => b.time - a.time)[0] ?? null;
   }
 
+  positionFiles(sha, listed) {
+    const root = `${PROGRESS}${sha}/`;
+    return listed.filter((f) => f.path.startsWith(root) && /^[\da-f-]+\.json$/i.test(f.path.slice(root.length)) && !(f.size > 16384));
+  }
+
+  /** Positions other devices shared for this book. */
+  async shared(sha, listed) {
+    const positions = [];
+    for (const f of this.positionFiles(sha, listed)) {
+      if (f.path.endsWith(`/${this.device}.json`)) { this.shaAt.set(f.path, f.sha); continue; }
+      try {
+        const data = JSON.parse(new TextDecoder().decode(await this.github.blob(f.sha)));
+        if (validPosition(data, sha)) positions.push(data);
+      } catch (error) { console.warn('Skipped a position file', error); }
+    }
+    return positions;
+  }
+
+  /** Remembers the newest shared position of every book, so the library can show it. */
+  async loadPositions() {
+    for (const { sha } of this.library()) {
+      const from = this.positionFiles(sha, this.remote).filter((f) => !f.path.endsWith(`/${this.device}.json`)).map((f) => f.sha).sort().join();
+      if (!from || (await this.book(sha)).seenFrom === from) continue;
+      const newest = (await this.shared(sha, this.remote)).sort((a, b) => b.timestamp - a.timestamp)[0];
+      if (newest) await this.update(sha, (b) => { b.seen = newest; b.seenFrom = from; });
+    }
+  }
+
   /** The newest position from any other device, newer than `since`. */
   async latestPosition(sha, since = 0, online = navigator.onLine) {
     let latest = null;
     const consider = (p) => { if (p && p.timestamp > (latest?.timestamp ?? since)) latest = p; };
-    const root = `${PROGRESS}${sha}/`;
     if (online && this.github) {
       const tree = this.running ? null : await this.github.tree().catch(() => null);
-      const listed = tree ?? this.remote;
-      for (const f of listed) {
-        if (!f.path.startsWith(root) || !/^[\da-f-]+\.json$/i.test(f.path.slice(root.length)) || f.size > 16384) continue;
-        if (f.path === `${root}${this.device}.json`) { this.shaAt.set(f.path, f.sha); continue; }
-        try {
-          const data = JSON.parse(new TextDecoder().decode(await this.github.blob(f.sha)));
-          if (validPosition(data, sha)) consider(data);
-        } catch (error) { console.warn('Skipped a position file', error); }
-      }
+      for (const p of await this.shared(sha, tree ?? this.remote)) consider(p);
     }
+    consider((await this.book(sha)).seen); // found by the last sync, also offline
     // Plugin releases without progress sync still back up the Kindle's own position.
     const backup = await this.sidecar(sha);
     if (backup?.xpointer) {

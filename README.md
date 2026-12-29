@@ -14,11 +14,12 @@ A reader for iPhone that shares its books, reading position and notes with KORea
 
 You need a GitHub repository that the plugin already syncs with your e-reader.
 
-1. Open **[nhoelterhoff.github.io/pagefold](https://nhoelterhoff.github.io/pagefold/)** in Safari on the iPhone, tap **Share**, then **Add to Home Screen**. Open the app from the Home Screen. iOS keeps its data separate from Safari.
-2. Create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for only your reading repository, with **Contents: Read and write**.
-3. Paste the token in the app.
+1. Open **[nhoelterhoff.github.io/pagefold](https://nhoelterhoff.github.io/pagefold/)** in Safari on the iPhone. It shows how to add Pagefold to the Home Screen. Open it from there, because iOS keeps its data separate from Safari.
+2. Tap **Get started**, copy the code and enter it on GitHub. This is the same GitHub App as on the e-reader, [KOReader GitHub Sync](https://github.com/apps/koreader-github-sync), so a repository you already chose for it is found by itself.
 
-The token is stored on the phone and is sent only to `api.github.com`. The page's Content Security Policy blocks every other address. [Security](SECURITY.md) explains the limits. The plugin's QR code sign-in is not available here, because GitHub does not allow that sign-in from a web page.
+You can use a fine-grained token instead, with **Contents: Read and write** for only your reading repository. The app opens GitHub's form with the right values filled in.
+
+Your sign-in is stored on the phone. Books, notes and positions go directly between the phone and `api.github.com`. GitHub does not let web pages finish a sign-in with a code, so those two steps, and renewing the sign-in, pass through a [small relay](relay/worker.js) that stores and logs nothing. The page's Content Security Policy blocks every other address. [Security](SECURITY.md) explains the limits.
 
 ## Reading
 
@@ -61,7 +62,7 @@ KOReader stores positions as XPointers such as `/body/DocFragment[4]/body/p[10]/
 
 ## Publish your own copy
 
-Fork this repository, turn on Actions in the fork, and set **Settings → Pages → Source** to **GitHub Actions**. Then run the **Publish** workflow once. After that, every push to `main` that changes `app/` publishes the site.
+Fork this repository, turn on Actions in the fork, and set **Settings → Pages → Source** to **GitHub Actions**. For sign-in with a code, deploy the relay with `npx wrangler deploy --config relay/wrangler.toml` after setting `ALLOWED_ORIGIN` to your site, and put its address in `app/js/config.js` and in the Content Security Policy in `app/index.html`. Signing in with a token works without it. Then run the **Publish** workflow once. After that, every push to `main` that changes `app/` publishes the site.
 
 ## Contribute
 

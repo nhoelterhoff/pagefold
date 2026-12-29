@@ -1,0 +1,18 @@
+# npx wrangler deploy --config relay/wrangler.toml
+name = "pagefold-signin"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+ALLOWED_ORIGIN = "https://nhoelterhoff.github.io"
+CLIENT_ID = "Iv23lihcW2z8JC3FKa8c" # public: the GitHub App of githubsync.koplugin
+
+[observability]
+enabled = false
+
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "7243"
+simple = { limit = 60, period = 60 }

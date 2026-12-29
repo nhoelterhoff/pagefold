@@ -1,0 +1,4 @@
+// Change these three to publish your own copy. The relay's address is also in the Content Security Policy in index.html.
+export const CLIENT_ID = 'Iv23lihcW2z8JC3FKa8c'; // public; only to show which app is used
+export const APP_URL = 'https://github.com/apps/koreader-github-sync';
+export const RELAY = 'https://pagefold-signin.niklashoelterhoff.workers.dev';
