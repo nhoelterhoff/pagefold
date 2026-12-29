@@ -31,6 +31,8 @@ Your sign-in is stored on the phone. Books, notes and positions go directly betw
 | Tap the top right corner | Bookmark the page |
 | Hold a word, then drag | Highlight, add a note, copy or search |
 | Hold in the bottom right corner while dragging | Continue the highlight on the next page |
+- **Read aloud:** the speaker in the menu reads from the current page with the phone's own voice, marks each sentence and turns the pages. iOS may stop it when the phone is locked.
+- **Share:** send a quote with its source from the highlight menu, or all highlights and notes of a book as a Markdown file from **Notes**.
 
 ## Staying up to date
 
