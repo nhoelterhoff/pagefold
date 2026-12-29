@@ -77,9 +77,11 @@ async function phone(github, t, serviceWorkers = 'block') {
 }
 
 /** A new phone that has only opened the site. */
-async function visit(github, t, { serviceWorkers = 'block', standalone, userAgent } = {}) {
-  const context = await browser.newContext({ viewport: OUTER, hasTouch: true, serviceWorkers, userAgent });
+async function visit(github, t, { serviceWorkers = 'block', standalone, userAgent, screenWidth, ...options } = {}) {
+  const context = await browser.newContext({ viewport: OUTER, hasTouch: true, serviceWorkers, userAgent, ...options });
   if (standalone !== undefined) await context.addInitScript((value) => Object.defineProperty(Navigator.prototype, 'standalone', { get: () => value, configurable: true }), standalone);
+  // Playwright changes the screen along with the page. iOS reports the outer screen for both displays.
+  if (screenWidth) await context.addInitScript((value) => Object.defineProperty(Screen.prototype, 'width', { get: () => value }), screenWidth);
   t.after(() => context.close());
   if (serviceWorkers === 'allow') await serveApi(github, t);
   else await context.route('https://api.github.com/**', github.handler);
@@ -480,4 +482,114 @@ test('a book cannot run code or load anything from the network', async (t) => {
   assert.equal(left[0], undefined);
   assert.doesNotMatch(left[1].replace(/data-href="[^"]*"/g, ''), /evil|javascript:|onload|onerror/);
   assert.deepEqual(requests, []);
+});
+
+/** The installed app on iOS 27.2: the screen is 466 wide, the page gets 382, and touches beyond that reach only the root. */
+async function duo(github, t) {
+  const page = await visit(github, t, { standalone: true, isMobile: true, viewport: { width: 382, height: 678 }, screenWidth: 466 });
+  await page.waitForSelector('html.taken.rail', { state: 'attached' });
+  await connect(page);
+  await synced(page);
+  return page;
+}
+const touchStrip = (page, label, dx = 0) => page.evaluate(([name, move]) => {
+  const button = [...document.querySelectorAll('#rail button')].find((b) => (b.ariaLabel ?? b.textContent) === name);
+  const { left, top, width, height } = button.getBoundingClientRect();
+  const [x, y] = [left + width / 2, top + height / 2];
+  const send = (type, clientX) => document.documentElement.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, clientX, clientY: y }));
+  send('pointerdown', x);
+  send('pointerup', x + move);
+}, [label, dx]);
+
+test('uses the strip beside the clock on the iPhone Duo', async (t) => {
+  const page = await duo(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  assert.equal(await page.evaluate(() => document.documentElement.clientWidth), 466);
+  assert.ok(await page.evaluate(() => document.querySelector('#rail').getBoundingClientRect().top >= 172), 'the clock stays clear');
+  await touchStrip(page, 'Archive');
+  await page.waitForSelector('.empty:has-text("archive appear here")');
+  await touchStrip(page, 'Books');
+  await open(page);
+  const page0 = await firstWords(page);
+  await touchStrip(page, 'Next page');
+  await page.waitForTimeout(200);
+  const page1 = await firstWords(page);
+  assert.notEqual(page1, page0);
+  await touchStrip(page, 'Next page', -120); // a swipe that starts at the edge
+  await page.waitForTimeout(200);
+  assert.notEqual(await firstWords(page), page1);
+  await touchStrip(page, 'Bookmark this page');
+  await page.waitForSelector('#rail [aria-label="Bookmark this page"][aria-pressed=true]', { state: 'attached' });
+  await touchStrip(page, 'Menu');
+  await page.waitForSelector('.panel.up');
+  // Nothing in the strip answers while a menu covers it.
+  await touchStrip(page, 'Next page');
+  await page.click('[aria-label="Back to library"]');
+  await page.waitForSelector('.card');
+  // Unfolded, the page gives the strip back and takes the new size.
+  await page.setViewportSize({ width: 867, height: 669 });
+  await page.waitForSelector('html:not(.taken):not(.rail)', { state: 'attached' });
+  await page.waitForFunction(() => document.documentElement.clientWidth === 867 && getComputedStyle(document.querySelector('#rail')).display === 'none');
+  await page.setViewportSize({ width: 382, height: 678 });
+  await page.waitForFunction(() => document.documentElement.clientWidth === 466 && document.querySelector('html.taken.rail'));
+});
+
+test('quick taps turn pages and nothing moves the app', async (t) => {
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await open(page);
+  const before = await status(page);
+  await page.touchscreen.tap(250, 300);
+  await page.touchscreen.tap(250, 300);
+  await page.waitForTimeout(300);
+  const number = (text) => Number(text.match(/\d+/)[0]);
+  assert.equal(number(await status(page)), number(before) + 2);
+  // iOS can move the page as a whole. The app moves it back.
+  await page.evaluate(() => {
+    document.documentElement.style.cssText += ';overflow:auto';
+    document.body.style.marginBottom = '400px';
+    window.scrollTo(0, 300);
+  });
+  await page.waitForFunction(() => window.scrollY === 0);
+});
+
+test('long chapters continue on the next page, with no text cut off', async (t) => {
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await open(page);
+  for (const [size, columns] of [[OUTER, 1], [INNER, 2]]) {
+    await page.setViewportSize(size);
+    await page.waitForFunction((n) => (document.querySelector('.surface.two') ? 2 : 1) === n, columns);
+    await page.waitForTimeout(300);
+    let widest = 1;
+    for (let i = 0; i < 4; i++) {
+      const found = await page.evaluate(() => {
+        const flow = document.querySelector('.flow').getBoundingClientRect();
+        const boxes = [...document.querySelectorAll('.flow p')].flatMap((p) => [...p.getClientRects()]).filter((r) => r.width);
+        return { cut: boxes.filter((r) => r.bottom > flow.bottom + 1).length, lefts: new Set(boxes.map((r) => Math.round((r.left - flow.left) / (parseFloat(getComputedStyle(document.querySelector('.flow')).columnWidth))))).size };
+      });
+      assert.equal(found.cut, 0, 'text below the page');
+      widest = Math.max(widest, found.lefts);
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(200);
+    }
+    assert.ok(widest > 1, 'a chapter has several pages');
+  }
+});
+
+test('warm light takes out blue, always or in the evening', async (t) => {
+  const page = await visit(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await page.clock.setFixedTime(new Date(2026, 11, 29, 15));
+  await connect(page);
+  await synced(page);
+  const warm = () => page.evaluate(() => !document.querySelector('#warm').hidden);
+  await page.click('[aria-label="Menu"]');
+  assert.equal(await warm(), false);
+  await page.click('text="Warm light: off"');
+  await page.waitForSelector('text="Warm light: in the evening"');
+  assert.equal(await warm(), false, 'not in the afternoon');
+  await page.clock.setFixedTime(new Date(2026, 11, 29, 21));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForFunction(() => !document.querySelector('#warm').hidden);
+  assert.equal(await page.getAttribute('meta[name=theme-color]', 'content'), '#f6bc81');
+  await page.click('text="Warm light: in the evening"');
+  await page.click('text="Warm light: always"');
+  await page.waitForFunction(() => document.querySelector('#warm').hidden);
 });

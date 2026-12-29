@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self' https://api.github.com https://pagefold-signin.niklashoelterhoff.workers.dev; img-src 'self' blob: data:; font-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="referrer" content="no-referrer">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -25,8 +25,10 @@
   <button class="ribbon" aria-label="Toggle bookmark"></button>
   <footer class="status"></footer>
 </section>
+<nav id="rail" aria-label="Side bar"></nav>
 <div id="layer"></div>
 <div id="toast" role="status" hidden></div>
+<div id="warm" hidden></div>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

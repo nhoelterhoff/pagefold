@@ -11,7 +11,7 @@ const FONTS = {
 
 export const DEFAULTS = {
   font: 'serif', size: 19, line: 1.45, margin: 24, justify: true, hyphens: true, columns: 'auto',
-  night: false, gray: true, animate: false, footer: true,
+  night: false, warm: 'off', warmth: 2, gray: true, animate: false, footer: true,
 };
 
 const isBlank = (s) => /^\s*$/.test(s);
@@ -87,11 +87,12 @@ export class Reader extends EventTarget {
     const upright = segments.length === 2 && Math.abs(segments[0].top - segments[1].top) < 1;
     const two = columns === '2' || (columns === 'auto' && (upright || (width >= 640 && width > height * 1.1)));
     let left = Math.max(margin, inset('left') + 8);
-    let right = Math.max(margin, inset('right') + 8);
+    const strip = inset('right') >= 60; // empty enough to be the margin
+    let right = strip ? inset('right') + 6 : Math.max(margin, inset('right') + 8);
     let gap = margin * 2;
     if (two) {
-      // Both pages are equally wide, so the middle of the gap is the middle of the screen.
-      left = right = Math.max(left, right);
+      // Equal margins put the middle of the gap on the fold. Beside the strip, wider pages are worth more.
+      if (!strip || upright) left = right = Math.max(left, right);
       const fold = upright ? segments[1].left - segments[0].right : 0;
       gap = Math.max(gap, 48, fold + 32);
     }
