@@ -628,7 +628,8 @@ test('long chapters continue on the next page, with no text cut off', async (t) 
 test('sliding along the edges changes brightness and warmth, like KOReader', async (t) => {
   const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
   await open(page);
-  const before = await status(page);
+  const number = async () => (await status(page)).match(/\d+/)[0]; // the total is still being counted
+  const before = await number();
   const slide = async (x, from, to) => {
     await page.mouse.move(x, from);
     await page.mouse.down();
@@ -643,7 +644,7 @@ test('sliding along the edges changes brightness and warmth, like KOReader', asy
   assert.equal(await light(), null);
   await slide(350, 325, 200);
   assert.equal(await light(), 'rgb(255, 196, 137)');
-  assert.equal(await status(page), before, 'the page stays');
+  assert.equal(await number(), before, 'the page stays');
   assert.equal(await page.locator('.panel').count(), 0);
 });
 
