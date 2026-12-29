@@ -148,7 +148,8 @@ async function highlight(page, action) {
   await page.waitForTimeout(450);
   await page.mouse.move(box.x + 200, box.y + 40, { steps: 4 });
   await page.mouse.up();
-  await page.click(`.box >> text="${action}"`);
+  await page.waitForSelector('.box');
+  if (action) await page.click(`.box >> text="${action}"`);
 }
 
 test('positions match KOReader', async (t) => {
@@ -549,6 +550,48 @@ test('quick taps turn pages and nothing moves the app', async (t) => {
     window.scrollTo(0, 300);
   });
   await page.waitForFunction(() => window.scrollY === 0);
+});
+
+test('a highlight is drawn on its words, and its ends can be moved', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await phone(github, t);
+  await open(page);
+  for (let i = 0; i < 3; i++) { await page.mouse.click(340, 300); await page.waitForTimeout(150); }
+  const boxes = (name) => page.evaluate((n) => [...document.querySelectorAll(`.marks .${n} i`)].map((e) => e.getBoundingClientRect()).map((r) => ({ x: r.x, y: r.y, width: r.width, height: r.height })), name);
+  const quote = () => page.textContent('.box .quote');
+  await highlight(page, null);
+  const lines = await boxes('selection');
+  assert.ok(lines.length >= 2 && lines.every((l) => l.width > 5 && l.height > 10 && l.height < 40), JSON.stringify(lines));
+  const menu = await page.locator('.box').boundingBox();
+  assert.ok(lines.every((l) => l.y + l.height <= menu.y || l.y >= menu.y + menu.height), 'the menu leaves the words visible');
+  const text = await quote();
+  await page.click('[aria-label="Move the end right"]');
+  const longer = await quote();
+  assert.ok(longer.startsWith(text) && longer.length > text.length);
+  await page.click('[aria-label="Move the end left"]');
+  assert.equal(await quote(), text);
+  await page.click('.box >> text="Highlight"');
+  await page.waitForFunction(() => document.querySelectorAll('.marks .highlight i').length && !document.querySelectorAll('.marks .selection i').length);
+
+  // The highlight itself opens the menu, and does not turn the page.
+  const [first] = await boxes('highlight');
+  await page.touchscreen.tap(first.x + first.width / 2, first.y + first.height / 2);
+  await page.click('[aria-label="Move the start right"]');
+  const shorter = await quote();
+  assert.ok(text.endsWith(shorter) && shorter.length < text.length);
+  await page.click('.box >> text="Done"');
+  await page.waitForTimeout(200);
+  await leave(page);
+  await page.waitForTimeout(800);
+  const stored = () => JSON.parse(github.text(`metadata/annotations/${SHA}/iphone.json`)).annotations;
+  assert.deepEqual(stored().map((a) => a.text), [shorter]);
+  assert.ok(github.text('notes/Sample.iphone.md').includes(shorter.slice(0, 20)));
+
+  await open(page);
+  const [again] = await boxes('highlight');
+  await page.touchscreen.tap(again.x + again.width / 2, again.y + again.height / 2);
+  await page.click('.box >> text="Delete"');
+  await page.waitForFunction(() => !document.querySelector('.marks .highlight i'));
 });
 
 test('long chapters continue on the next page, with no text cut off', async (t) => {

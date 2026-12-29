@@ -61,10 +61,12 @@ button { background: none; border: 0; padding: 0; border-radius: 0; cursor: poin
 .flow table { font-size: .85em; }
 .flow a { text-underline-offset: .15em; }
 .flow :is(input, button, select, textarea) { pointer-events: none; }
-::highlight(highlight) { background-color: var(--mark); }
-::highlight(noted) { background-color: var(--mark); text-decoration: underline 2px; }
-::highlight(found) { background-color: var(--ink); color: var(--paper); }
-::highlight(selection) { background-color: var(--select); }
+.marks { position: absolute; top: 0; left: 0; }
+.marks i { position: absolute; }
+.marks .highlight i { background: var(--mark); }
+.marks .noted i { border-bottom: 2px solid var(--ink); }
+.marks .found i { background: var(--mark); outline: 2px solid var(--ink); }
+.marks .selection i { background: var(--select); }
 
 .status { position: absolute; left: max(18px, var(--left)); right: max(18px, var(--right)); bottom: calc(var(--bottom) + 6px); font-size: 12px; pointer-events: none; }
 .status .bar { position: relative; height: 5px; border: 1px solid var(--line); margin-bottom: 3px; }
@@ -122,9 +124,16 @@ button { background: none; border: 0; padding: 0; border-radius: 0; cursor: poin
   background: var(--paper); border: 2px solid var(--line); border-radius: 12px; padding: 20px; }
 .two-up .box { left: calc(75% - var(--right) * .75); width: min(420px, calc(50% - var(--right) / 2 - 40px)); }
 .two-up .box.on-left { left: calc(25% - var(--right) * .25); }
+.app .box.low { top: auto; bottom: calc(var(--bottom) + 12px); transform: translateX(-50%); }
+.app .box.high { top: calc(var(--top) + 12px); transform: translateX(-50%); }
+.ends { display: flex; gap: 8px; margin-bottom: 8px; }
+.ends > div { flex: 1; display: flex; align-items: center; border: 1.5px solid var(--line); border-radius: 8px; }
+.ends button { flex: 1; min-height: 46px; display: grid; place-items: center; }
+.ends .glyph { width: 20px; height: 20px; }
+.ends small { color: var(--soft); }
 .box h2 { margin: 0 0 10px; font: 700 20px/1.25 "Noto Serif", serif; }
 .box p { margin: 0 0 14px; user-select: text; -webkit-user-select: text; }
-.box .quote { font-family: "Noto Serif", serif; max-height: 9em; overflow: auto; border-left: 4px solid var(--mark); padding-left: 10px; }
+.box .quote { font-family: "Noto Serif", serif; max-height: 5.4em; overflow: auto; border-left: 4px solid var(--mark); padding-left: 10px; }
 .box .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .box .buttons button, .primary { flex: 1 1 40%; min-height: 48px; border: 1.5px solid var(--line); border-radius: 8px; padding: 0 12px; }
 .primary, .box .buttons .primary { background: var(--ink); color: var(--paper); font-weight: 700; }

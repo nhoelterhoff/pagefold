@@ -33,6 +33,12 @@ export class Reader extends EventTarget {
     this.root = root;
     this.settings = settings;
     this.clip = root.querySelector('.clip');
+    this.marks = document.createElement('div');
+    this.marks.className = 'marks';
+    this.marks.setAttribute('aria-hidden', 'true');
+    for (const name of ['highlight', 'noted', 'found', 'selection']) this.marks.append(Object.assign(document.createElement('div'), { className: name }));
+    this.clip.prepend(this.marks);
+    this.marked = {};
     this.flow = root.querySelector('.flow');
     this.sheet = document.head.appendChild(document.createElement('style'));
     this.annotations = [];
@@ -210,6 +216,7 @@ export class Reader extends EventTarget {
     }
     // The anchor is only set by turning a page, so folding back and forth never drifts.
     this.turnTo(this.anchor ? this.pageOf(this.anchor) : 0, true);
+    for (const [name, ranges] of Object.entries(this.marked)) this.mark(name, ranges);
     this.countPages();
   }
 
@@ -220,6 +227,7 @@ export class Reader extends EventTarget {
     this.page = Math.min(Math.max(0, page), this.pages - 1);
     this.flow.style.transition = this.settings.animate && !keepAnchor ? 'transform .18s ease-out' : 'none';
     this.flow.style.transform = `translate3d(${-this.page * cols * (width + gap)}px,0,0)`;
+    Object.assign(this.marks.style, { transition: this.flow.style.transition, transform: this.flow.style.transform });
     if (!keepAnchor) this.anchor = this.firstOn(this.page);
     this.paint();
     this.emit('page', this.location());
@@ -349,15 +357,27 @@ export class Reader extends EventTarget {
 
   // ---- moving ------------------------------------------------------------------------------
 
-  async next() {
-    if (this.busy) return;
+  /** Turns wait for a chapter that is still loading, so a quick second tap is not lost. */
+  queue(turn) {
+    if (this.waiting >= 5) return this.turning;
+    this.waiting = (this.waiting ?? 0) + 1;
+    const book = this.book;
+    const run = () => (this.book === book && !this.busy ? turn() : null);
+    this.turning = (this.turning ?? Promise.resolve()).then(run, run).finally(() => { this.waiting--; });
+    return this.turning;
+  }
+
+  next() { return this.queue(() => this.forward()); }
+
+  previous() { return this.queue(() => this.backward()); }
+
+  async forward() {
     if (this.page < this.pages - 1) this.turnTo(this.page + 1);
     else if (this.section < this.book.sections.length - 1) await this.jump(this.section + 1, () => 0);
     else this.emit('end');
   }
 
-  async previous() {
-    if (this.busy) return;
+  async backward() {
     if (this.page > 0) this.turnTo(this.page - 1);
     else if (this.section > 0) await this.jump(this.section - 1, () => this.pages - 1);
   }
@@ -535,15 +555,72 @@ export class Reader extends EventTarget {
     this.mark('noted', ranges.filter((r) => r.annotation.note).map((r) => r.range));
   }
 
+  /** Highlights are boxes behind the text, one per line, so they look the same in every browser. */
   mark(name, ranges) {
-    if (!globalThis.CSS?.highlights) return;
-    if (ranges.length) CSS.highlights.set(name, new Highlight(...ranges));
-    else CSS.highlights.delete(name);
+    this.marked[name] = ranges;
+    const origin = this.flow.getBoundingClientRect();
+    const boxes = ranges.flatMap((range) => this.linesOf(range)).map((r) => {
+      const box = document.createElement('i');
+      Object.assign(box.style, { left: `${r.left - origin.left}px`, top: `${r.top - origin.top}px`, width: `${r.right - r.left}px`, height: `${r.bottom - r.top}px` });
+      return box;
+    });
+    this.marks.querySelector(`.${name}`).replaceChildren(...boxes);
+  }
+
+  /** The lines a range covers, from its text only: an element's own box is as wide as the page. */
+  linesOf(range) {
+    const lines = [];
+    for (const { node } of this.leaves) {
+      if (node.nodeType !== 3 || !range.intersectsNode(node)) continue;
+      const from = node === range.startContainer ? range.startOffset : 0;
+      const to = node === range.endContainer ? range.endOffset : node.length;
+      if (from >= to) continue;
+      for (const r of span(node, from, to).getClientRects()) {
+        if (r.width < 0.5) continue;
+        const last = lines.at(-1);
+        // Pieces of one line, such as a word in italics, become one box.
+        if (last && Math.abs((r.top + r.bottom) / 2 - (last.top + last.bottom) / 2) < r.height / 2 && r.left - last.right < 12 && r.left >= last.left - 1) {
+          last.right = Math.max(last.right, r.right);
+          last.top = Math.min(last.top, r.top);
+          last.bottom = Math.max(last.bottom, r.bottom);
+        } else lines.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+      }
+    }
+    return lines;
   }
 
   annotationAt(x, y) {
-    return this.ranges?.find(({ range }) => [...range.getClientRects()]
+    return this.ranges?.find(({ range }) => this.linesOf(range)
       .some((r) => x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 4 && y <= r.bottom + 4))?.annotation;
+  }
+
+  /** Shows an existing highlight as the selection, so it can be changed. */
+  select(annotation) {
+    const range = this.rangeOf(annotation);
+    if (!range) return false;
+    this.selection = range;
+    this.mark('selection', [range]);
+    return true;
+  }
+
+  /** Moves the start or the end of the selection by one word, like the arrows in KOReader. */
+  adjust(edge, direction) {
+    const { text, map } = this.textMap();
+    const range = this.selection;
+    const inside = map.map(([node, i]) => range.isPointInRange(node, i) && !(node === range.endContainer && i >= range.endOffset));
+    const first = inside.indexOf(true);
+    const last = inside.lastIndexOf(true);
+    const words = [...text.matchAll(/[\p{L}\p{N}\p{M}'’-]+/gu)].map((m) => [m.index, m.index + m[0].length - 1]);
+    const changed = range.cloneRange();
+    if (edge === 'start') {
+      const to = direction < 0 ? words.findLast(([from]) => from < first) : words.find(([from]) => from > first && from <= last);
+      if (to) changed.setStart(...map[to[0]]);
+    } else {
+      const to = direction > 0 ? words.find(([, end]) => end > last) : words.findLast(([, end]) => end < last && end >= first);
+      if (to) changed.setEnd(map[to[1]][0], map[to[1]][1] + 1);
+    }
+    this.selection = changed;
+    this.mark('selection', [changed]);
   }
 
   /** Character under a point on the page: { node, offset }. */

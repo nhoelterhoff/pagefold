@@ -30,18 +30,21 @@ function toast(message, action, run) {
   toastTimer = setTimeout(() => { box.hidden = true; }, action ? 9000 : 3500);
 }
 
-/** With two pages open, a dialog sits on the page that does not hold the selection. */
-function besideRight() {
-  const rect = current && reader.selection?.getBoundingClientRect();
+/** Keeps a dialog off the selected text: on the other page, or at the other end of the only page. */
+function besideSelection() {
+  const lines = current && reader.selection ? reader.linesOf(reader.selection) : [];
+  if (!lines.length) return '';
   const page = $('.clip').getBoundingClientRect();
-  return Boolean(rect) && rect.left > (page.left + page.right) / 2;
+  const middle = (from, to) => (Math.min(...lines.map((l) => l[from])) + Math.max(...lines.map((l) => l[to]))) / 2;
+  if (reader.geometry.cols === 2) return middle('left', 'right') > (page.left + page.right) / 2 ? 'on-left' : '';
+  return middle('top', 'bottom') > (page.top + page.bottom) / 2 ? 'high' : 'low';
 }
 
-function dialog(title, body, buttons, onclose) {
+function dialog(title, body, buttons, onclose, place = besideSelection()) {
   const close = () => { closeLayer(); onclose?.(); };
   layer.replaceChildren(
     h('div', { class: 'scrim', onclick: close }),
-    h('div', { class: `box${besideRight() ? ' on-left' : ''}`, role: 'dialog', 'aria-label': title }, title && h('h2', {}, title), body,
+    h('div', { class: `box ${place}`, role: 'dialog', 'aria-label': title }, title && h('h2', {}, title), body,
       h('div', { class: 'buttons' }, buttons.map(([label, run, primary]) => h('button', {
         class: primary ? 'primary' : '', onclick: () => { close(); run?.(); },
       }, label)))),
@@ -545,33 +548,52 @@ function editNote(annotation) {
       save({ ...rest, ...(note ? { note } : {}), id: existing ? annotation.id : randomId(8),
         datetime: existing ? annotation.datetime : stamp(), ...(existing ? { datetime_updated: stamp() } : {}) });
     }, true],
-  ]);
+  ], null, 'high');
   input.focus();
+}
+
+/** Two arrows for each end of the selection. `changed` gets the new text. */
+function ends(changed) {
+  const arrows = (edge, label) => h('div', {}, [[-1, 'back', 'left'], [1, 'next', 'right']].map(([direction, name, side]) => h('button', {
+    'aria-label': `Move the ${edge} ${side}`, onclick: () => { reader.adjust(edge, direction); changed(reader.textOf(reader.selection)); },
+  }, glyph(name))).toSpliced(1, 0, h('small', {}, label)));
+  return h('div', { class: 'ends' }, arrows('start', 'Start'), arrows('end', 'End'));
 }
 
 function selectionMenu() {
   const text = reader.selection && reader.textOf(reader.selection);
   if (!text) { reader.clearSelection(); return; }
-  const annotation = reader.annotate();
+  let annotation = reader.annotate();
   const done = () => reader.clearSelection();
-  dialog('', h('p', { class: 'quote' }, text), [
+  const quote = h('p', { class: 'quote' }, text);
+  const copy = () => quote.textContent;
+  dialog('', h('div', {}, quote, ends((now) => { quote.textContent = now; annotation = reader.annotate(); })), [
     ...(annotation ? [
       ['Highlight', () => save({ ...annotation, id: randomId(8), datetime: stamp() }), true],
       ['Add note', () => editNote(annotation)],
     ] : []),
-    ['Copy', () => navigator.clipboard.writeText(text).then(() => toast('Copied'), () => toast('Copying is not allowed here'))],
-    ['Search', () => showSearch(null, text)],
+    ['Copy', () => navigator.clipboard.writeText(copy()).then(() => toast('Copied'), () => toast('Copying is not allowed here'))],
+    ['Search', () => showSearch(null, copy())],
   ], done);
 }
 
 function annotationMenu(annotation) {
-  dialog(annotation.kindle ? 'Kindle highlight' : 'Highlight', h('div', {}, h('p', { class: 'quote' }, annotation.text), annotation.note ? h('p', {}, annotation.note) : null), [
+  let ended = null;
+  const quote = h('p', { class: 'quote' }, annotation.text);
+  const shown = reader.select(annotation);
+  const change = (now) => { quote.textContent = now; ended = reader.annotate(); };
+  dialog(annotation.kindle ? 'Kindle highlight' : 'Highlight', h('div', {}, quote, annotation.note ? h('p', {}, annotation.note) : null,
+    shown && !annotation.kindle ? ends(change) : null), [
     ...(annotation.kindle ? [['Add my note', () => editNote({ ...annotation, note: '' })]] : [
-      ['Delete', () => save({ ...annotation, deleted: true })],
-      [annotation.note ? 'Edit note' : 'Add note', () => editNote(annotation)],
+      ['Delete', () => { ended = null; save({ ...annotation, deleted: true }); }],
+      [annotation.note ? 'Edit note' : 'Add note', () => { const now = { ...annotation, ...ended }; ended = null; editNote(now); }],
     ]),
-    ['Close', null, true],
-  ]);
+    ['Done', null, true],
+  ], () => {
+    reader.clearSelection();
+    // Runs before the buttons above, so they get the new ends too.
+    if (ended) setTimeout(() => { if (ended) save({ ...annotation, ...ended, datetime_updated: stamp() }); });
+  });
 }
 
 async function toggleBookmark() {
@@ -609,7 +631,9 @@ function gestures(surface) {
     if (start.selecting) {
       reader.extendSelection(x, y);
       // Rest in the bottom right corner to carry a highlight over to the next page.
-      const corner = x > innerWidth * 0.85 && y > innerHeight * 0.85;
+      // KOReader's corner: an eighth of the page each way. Ending a selection near it is fine.
+      const page = $('.clip').getBoundingClientRect();
+      const corner = x > page.right - page.width / 8 && y > page.bottom - page.height / 8;
       if (corner && !cornerTimer) {
         cornerTimer = setTimeout(() => {
           if (reader.page < reader.pages - 1) { moved = true; reader.turnTo(reader.page + 1); }
