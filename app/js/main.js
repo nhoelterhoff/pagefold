@@ -1,3 +1,4 @@
+import { SOURCE } from './config.js';
 import { Epub } from './epub.js';
 import { GitHub } from './github.js';
 import { GUIDES, guide } from './guides.js';
@@ -5,10 +6,11 @@ import { gitBlobSha, randomId } from './hash.js';
 import { renderNotes, stamp } from './notes.js';
 import { DEFAULTS, Reader } from './reader.js';
 import { busy, describeScreen, hasRail, watchScreen } from './screen.js';
-import { closeSetup, setup } from './setup.js';
+import { closeSetup, installed as onHomeScreen, setup } from './setup.js';
 import { followTextSize, guardLayer } from './access.js';
 import { showPicture } from './picture.js';
 import { Speaker, canSpeak } from './speech.js';
+import { COMMIT, DATE, VERSION } from './version.js';
 import { books, clearAll, files, kv, sidecars } from './store.js';
 import { Sync } from './sync.js';
 import { glyph, h, icon, link } from './ui.js';
@@ -255,7 +257,24 @@ function libraryMenu() {
     item('Guide books', 'Reading, setting up GitHub, and a sample newspaper', showGuides),
     item('Sign in again', `Connected to ${owner}/${repo}`, () => { closeLayer(); showSetup(sync.account); }),
     item('Sign out', 'Removes your books and sign-in from this phone', signOut)]),
-    h('div', { class: 'item' }, h('small', {}, 'Pagefold is free and open source. ', link('https://github.com/nhoelterhoff/pagefold', 'Get help or see the code')), h('small', {}, describeScreen()))), 'Back to the library');
+    item('Suggest an improvement', 'Or report a problem', suggest),
+    item(`Version ${VERSION}`, `${DATE ? `Updated ${new Date(`${DATE}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}` : 'Not published'} (${COMMIT}). See what is new.`,
+      () => window.open(`${SOURCE}/blob/main/CHANGELOG.md`, '_blank', 'noopener,noreferrer')),
+    h('div', { class: 'item' }, h('small', {}, 'Pagefold is free and open source. ', link(SOURCE, 'Get help or see the code')), h('small', {}, describeScreen()))), 'Back to the library');
+}
+
+/** Opens a form on GitHub, where the person writes and sends it. Fills in the device and nothing about the library. */
+function suggest() {
+  // Newer versions of iOS report an old number as their own. The one of Safari is right, where it is given.
+  const ios = 'standalone' in navigator ? `iOS ${/Version\/([\d.]+)/.exec(navigator.userAgent)?.[1] ?? '(which version?)'}` : null;
+  const device = [ios, onHomeScreen() ? 'Home Screen app' : 'browser', describeScreen(), `Pagefold ${VERSION} (${COMMIT})`].filter(Boolean).join(', ');
+  const open = (template) => () => window.open(`${SOURCE}/issues/new?${new URLSearchParams({ template, device })}`, '_blank', 'noopener,noreferrer');
+  dialog('Suggest an improvement', h('div', {},
+    h('p', {}, 'This opens a form on GitHub, where you write and send it. You need a free GitHub account.'),
+    h('p', {}, h('strong', {}, 'Everyone can read it there,'), ' so leave out anything private.'),
+    h('p', {}, h('small', {}, `Already filled in: ${device}`))), [
+    ['Cancel'], ['Report a problem', open('bug_report.yml')], ['Suggest', open('feature_request.yml'), true],
+  ]);
 }
 
 /** The books that come with the app, for someone whose library holds their own. */

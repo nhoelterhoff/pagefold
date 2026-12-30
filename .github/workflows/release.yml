@@ -1,0 +1,38 @@
+name: Release
+
+# Makes a release when a merge gives the app a new version that CHANGELOG.md describes.
+# Every other merge ends here without one. Publishing the site does not wait for this.
+on:
+  push:
+    branches: [main]
+    paths: [app/js/version.js, CHANGELOG.md, .github/workflows/release.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "/VERSION = '(\d+\.\d+\.\d+)'/.exec(fs.readFileSync('app/js/version.js', 'utf8'))[1]")
+          node scripts/release-notes.mjs > "$RUNNER_TEMP/notes.md"
+          if [ ! -s "$RUNNER_TEMP/notes.md" ]; then
+            echo "CHANGELOG.md does not describe $version, so there is nothing to release."
+          elif git ls-remote --exit-code --tags origin "refs/tags/v$version"; then
+            echo "$version is already released."
+          else
+            gh release create "v$version" --target "$GITHUB_SHA" --title "Pagefold $version" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
