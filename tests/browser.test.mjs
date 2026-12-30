@@ -793,18 +793,20 @@ test('starts on a screen in the color it was left in, which matches the launch p
   await connect(page);
   await synced(page);
   assert.equal(await page.locator('#splash').count(), 0, 'it goes once the library is there');
-  await page.evaluate(() => { localStorage.look = JSON.stringify({ night: true, paper: '#000000' }); });
-  // The app never gets to start, so only the start screen shows.
-  await page.context().route('**/js/main.js', () => {});
-  await page.evaluate(async () => { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); for (const k of await caches.keys()) await caches.delete(k); });
-  await page.goto(base, { waitUntil: 'commit' });
-  await page.waitForSelector('#splash .mark');
-  const look = await page.evaluate(() => {
+  // Without a saved copy of the app, and it never gets to start, so only the start screen shows.
+  const context = await page.context().browser().newContext({ serviceWorkers: 'block', viewport: { width: 466, height: 678 } });
+  t.after(() => context.close());
+  await context.addInitScript(() => { localStorage.look = JSON.stringify({ night: true, was: true, paper: '#000000' }); });
+  await context.route('**/js/main.js', () => {});
+  const start = await context.newPage();
+  await start.goto(base, { waitUntil: 'commit' });
+  await start.waitForSelector('#splash .mark');
+  const look = await start.evaluate(() => {
     const box = document.querySelector('#splash .mark').getBoundingClientRect();
     return [getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.body).backgroundColor, Math.round(box.left + box.width / 2 - innerWidth / 2), Math.round(box.top + box.height / 2 - innerHeight / 2)];
   });
   assert.deepEqual(look, ['rgb(0, 0, 0)', 'rgb(0, 0, 0)', 0, 0]);
-  const pictures = await page.evaluate(async () => Promise.all([...document.querySelectorAll('link[rel=apple-touch-startup-image]')].map(async (link) => {
+  const pictures = await start.evaluate(async () => Promise.all([...document.querySelectorAll('link[rel=apple-touch-startup-image]')].map(async (link) => {
     const image = new Image();
     image.src = link.href;
     await image.decode();
