@@ -1,8 +1,9 @@
 // Runs before the first paint, so the start screen has the colour the app was left in. Not a module: those wait.
 try {
-  const { night, paper } = JSON.parse(localStorage.getItem('look')) ?? {};
-  document.documentElement.classList.toggle('night', Boolean(night));
-  if (paper) document.documentElement.style.background = paper;
+  const { night, was, paper } = JSON.parse(localStorage.getItem('look')) ?? { night: 'auto' };
+  const dark = night === 'auto' ? matchMedia('(prefers-color-scheme: dark)').matches : Boolean(night);
+  document.documentElement.classList.toggle('night', dark);
+  if (paper && was === dark) document.documentElement.style.background = paper;
 } catch { /* the usual paper then */ }
 {
   // The launch picture is centred on the whole screen. On the iPhone Duo the page may still lack the strip for the clock.
