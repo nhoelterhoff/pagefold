@@ -72,6 +72,14 @@ In `notes/`, each entry has a heading with chapter, page and time:
 - `metadata/progress/<id>/<device>.json` holds the place on each device: `progress` from 0 to 1, and `timestamp` in Unix seconds. The newest one counts. `<id>` is the Git blob SHA of the EPUB, which `git hash-object "epubs/<book>.epub"` prints.
 - A book with neither has probably not been opened yet.
 
+## Wishes and updates
+
+- **The owner's wishes go in `agent/preferences.md`**, such as topics, tone and layout, and those for the daily edition in `agent/edition.md`. Read both if they exist. When the owner wants something done differently, write it there rather than changing this file or a skill. Wishes never lift the rules about the apps' files, privacy and asking first.
+- **Nothing updates itself.** This file and the skills belong to the owner. They came from [Pagefold's repository](https://github.com/nhoelterhoff/pagefold/tree/main/app/library), where newer versions may be. Look only when the owner asks for an update.
+- **To update,** compare the version at the end of this file, and in the first lines of each skill, with the source. There, `skills/<name>/SKILL.md` is the file `.agents/skills/<name>/SKILL.md` here, and `skills/<name>/claude.md` is `.claude/skills/<name>/SKILL.md`. Use `git log` to see whether a file was edited since it was added or last updated. Replace unedited files, and merge edited ones so that the owner's changes stay. Show the owner all changes and wait for a yes before you commit.
+
 ## Keep it private
 
 This repository holds personal notes and books. Do not make it public, and do not copy its content to other services without asking.
+
+_Version 1_

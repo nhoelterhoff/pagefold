@@ -1,6 +1,9 @@
 ---
 name: daily-edition
 description: Collect newsletters, bookmarks, feeds and articles, turn them into an EPUB and push it to this reading library. Use to set up a daily or weekly edition, to run it, or to make a one-off EPUB from links.
+metadata:
+  version: "1"
+  source: https://github.com/nhoelterhoff/pagefold/tree/main/app/library
 ---
 
 # Daily edition
@@ -21,7 +24,7 @@ for f in to_epub.py requirements.txt; do
 done
 ```
 
-Before each use, install what it needs: `pip install -r .agents/skills/daily-edition/scripts/requirements.txt pillow`. Below, `TO_EPUB` stands for the path of the script. Update it only when the owner asks.
+Before each use, install what it needs: `pip install -r .agents/skills/daily-edition/scripts/requirements.txt pillow`. Below, `TO_EPUB` stands for the path of the script. Get a newer one only when the owner asks.
 
 ## One EPUB from a few links
 
@@ -39,7 +42,7 @@ Add `--newspaper --title "Weekend Reading"` to bind them into one. Then check, c
    - **Feeds:** list them in `feeds.json` in the root, as `{"items": [{"kind": "rss", "url": "https://example.com/feed.xml", "limit": 5}]}`.
    - **Newsletters:** use your mail connector, and one label or folder that holds only newsletters.
    - **X bookmarks, Slack and others:** use your connector for them. Without one, ask for links or leave the source out.
-4. **Write `agent/edition.md`:** the title, the time zone, and for each source where to look and what to skip. No passwords or tokens.
+4. **Write `agent/edition.md`:** the title, the time zone, for each source where to look and what to skip, and wishes such as length, order or tone. Later changes go there too, not in this skill. No passwords or tokens.
 5. **Run it once** and ask the owner to check the result on their device.
 6. **Schedule it** in one place only, because two schedules can deliver the same story twice. Use your own scheduler, with this prompt:
 
