@@ -876,11 +876,16 @@ function shareNotes() {
   share(navigator.canShare?.({ files }) ? { files } : { title: name, text });
 }
 
-/** Like KOReader: slide up or down along the left edge for brightness, along the right edge for warmth. */
-function slide(start, y) {
+/** Like KOReader: slide up or down along the left edge for brightness, along the right edge for warmth. Swipes that drift are not slides. */
+function slide(start, x, y) {
   const page = $('.clip').getBoundingClientRect();
   start.edge ??= start.x < page.left + page.width / 10 ? 'left' : start.x > page.right - page.width / 10 ? 'right' : '';
-  if (!start.edge || Math.abs(y - start.y) < 30) return;
+  if (!start.edge) return;
+  if (!start.from) { // not sliding yet: only a clearly vertical movement starts it
+    const [across, along] = [Math.abs(x - start.x), Math.abs(y - start.y)];
+    if (across > 16 && across > along / 3) { start.edge = ''; return; } // a swipe, also if it bends later
+    if (along < 45 || across > along / 3) return;
+  }
   const steps = Math.trunc((start.y - y) / 30);
   if (steps === start.slid) return;
   start.from ??= settings;
@@ -931,7 +936,7 @@ function gestures(surface) {
       } else if (!corner && cornerTimer) { clearTimeout(cornerTimer); cornerTimer = null; }
     } else {
       if (Math.hypot(x - start.x, y - start.y) > 10) clearTimeout(holdTimer);
-      slide(start, y);
+      slide(start, x, y);
     }
   });
 
@@ -941,10 +946,10 @@ function gestures(surface) {
     const from = start;
     start = null;
     if (from.selecting) { selectionMenu(); return; }
-    if (from.slid) return;
+    if (from.from) return; // it changed the light
     const dx = event.clientX - from.x;
     const dy = event.clientY - from.y;
-    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.3) { turn(dx < 0 ? 1 : -1); return; }
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { turn(dx < 0 ? 1 : -1); return; }
     if (Math.abs(dy) > 60) { if (dy > 0 || from.y > innerHeight * 0.75) showMenu(); return; }
     if (Math.hypot(dx, dy) > 14) return;
     const link = from.target.closest?.('[data-href]');
