@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1600">
+<defs>
+<pattern id="s" width="20" height="18" patternUnits="userSpaceOnUse"><rect width="20" height="18" fill="#111"/><rect width="20" height="8" fill="#fff"/></pattern>
+<pattern id="d" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="7" cy="7" r="3.4" fill="#fff"/></pattern>
+</defs>
+<rect width="1200" height="1600" fill="#111"/>
+<g fill="#fff"><text x="96" y="150" font-family="Noto Sans" font-weight="700" font-size="38" letter-spacing="9">PAGEFOLD GUIDE 2</text>
+<text font-family="Noto Serif" font-weight="700" font-size="160" letter-spacing="-3"><tspan x="88" y="350">Your Library</tspan><tspan x="88" y="530">on GitHub</tspan></text></g>
+<!-- branches that grow out of the shelf -->
+<g fill="none" stroke="#fff" stroke-width="14"><path d="M300 1130V700M300 1000c0-130 300-70 300-210V700M600 1130V960c0-100 300-60 300-180V700M900 1130V900"/></g>
+<g fill="#111" stroke="#fff" stroke-width="14"><circle cx="300" cy="700" r="38"/><circle cx="600" cy="700" r="38"/><circle cx="900" cy="700" r="38"/><circle cx="300" cy="1000" r="26" fill="#fff"/><circle cx="600" cy="960" r="26" fill="#fff"/><circle cx="900" cy="900" r="26" fill="#fff"/></g>
+<!-- the shelf -->
+<g stroke="#fff" stroke-width="10">
+<path d="M130 1170h120v300H130z" fill="#fff"/><path d="M250 1110h100v360H250z" fill="#111"/><path d="M350 1200h140v270H350z" fill="url(#s)"/>
+<path d="M490 1150h70v320h-70z" fill="#fff"/><path d="M560 1110h100v360H560z" fill="#111"/><path d="M660 1180h110v290H660z" fill="url(#d)"/>
+<path d="M770 1220h80v250h-80z" fill="#fff"/><path d="M850 1110h100v360H850z" fill="#111"/><path d="M950 1160h120v310H950z" fill="url(#s)"/></g>
+<path d="M96 1486h1008" stroke="#fff" stroke-width="22"/>
+<g fill="#fff"><path d="M276 1160h48v14h-48zM276 1190h48v14h-48zM586 1160h48v14h-48zM586 1190h48v14h-48zM876 1160h48v14h-48zM876 1190h48v14h-48z"/></g>
+</svg>

@@ -1,0 +1,87 @@
+<section title="How it works">
+<p class="kicker">Guide 2</p>
+<h1>One library, every screen</h1>
+<p>Pagefold has no server and no account of its own. Your books and notes live in a private repository on GitHub, which is a folder on the web that only you can open. Every device you read on looks there.</p>
+<figure>
+<svg viewBox="0 0 320 170" role="img" aria-label="The iPhone and the e-reader both exchange books, notes and position with your GitHub repository.">
+<g fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="42" width="58" height="96" rx="10"/><path d="M20 62h34M20 74h34M20 86h22"/><rect x="246" y="36" width="66" height="102" rx="6"/><path d="M256 48h46v70h-46zM264 62h30M264 74h30M264 86h18"/><path d="M116 60l12-14h26l8 10h44v68h-90z"/><path d="M132 80h58M132 94h58M132 108h34"/><path d="M74 82h32M74 82l7-6M74 82l7 6M106 82l-7-6M106 82l-7 6M214 82h24M214 82l7-6M214 82l7 6M238 82l-7-6M238 82l-7 6"/></g>
+<g fill="currentColor" font-family="Noto Sans, sans-serif" font-size="13" text-anchor="middle"><text x="37" y="158">iPhone</text><text x="161" y="146">Repository</text><text x="279" y="158">E-reader</text></g>
+</svg>
+<figcaption>Books go out, notes and your place come back</figcaption>
+</figure>
+<p>You need a GitHub account, and the free one is enough. An e-reader is optional. Pagefold works with a repository alone.</p>
+<p>Set aside about ten minutes for the first part.</p>
+</section>
+
+<section title="Connect GitHub">
+<h1>Connect GitHub</h1>
+<p>If Pagefold is not on your Home Screen yet, put it there first and open it from there. The first guide shows how.</p>
+<ol>
+<li>In the library, tap <b>Connect GitHub</b>. Pagefold shows a code.</li>
+<li>Tap <b>Copy code and open GitHub</b>. Sign in, or create an account, enter the code and allow <b>KOReader GitHub Sync</b>. That is the GitHub app that Pagefold and the e-reader share.</li>
+<li>Come back to Pagefold. It goes on by itself.</li>
+</ol>
+<h2>Make a place for your books</h2>
+<p>If Pagefold already finds your books, it opens them now. Otherwise tap <b>Create my library</b>. Pagefold then makes a private repository called <i>my-library</i> in your account.</p>
+<p>If GitHub does not allow that, or you want to do it yourself, Pagefold shows two steps:</p>
+<ol>
+<li><b>Create the repository.</b> The form on GitHub is filled in: it is called <i>my-library</i> and is private. Scroll down and tap <b>Create repository</b>.</li>
+<li><b>Let Pagefold open it.</b> Choose <b>Only select repositories</b>, pick <i>my-library</i> and tap <b>Install</b>. The app then opens this one and none of your other private repositories.</li>
+</ol>
+<p>Your new library then opens in Pagefold. It has a folder called <i>epubs</i>. That is where books go.</p>
+</section>
+
+<section title="Add books">
+<h1>Add books</h1>
+<p>Any EPUB without copy protection works.</p>
+<ol>
+<li>Open your repository on <a href="https://github.com">github.com</a> and go into the folder <b>epubs</b>.</li>
+<li>Tap <b>Add file</b>, then <b>Upload files</b>, and choose one or more EPUBs.</li>
+<li>Tap <b>Commit changes</b>. That is GitHub’s word for saving.</li>
+</ol>
+<p>While your library is still empty, the button <b>Upload on GitHub</b> in Pagefold takes you straight to the right page. GitHub accepts files up to 25 MB this way.</p>
+<p>New books appear as soon as you open Pagefold again. They are stored on the phone, so you can read them offline.</p>
+<h2>Where to find some</h2>
+<p><a href="https://standardebooks.org">Standard Ebooks</a> and <a href="https://www.gutenberg.org">Project Gutenberg</a> offer thousands of classics as free EPUBs. Check that a book is free to use in your country.</p>
+</section>
+
+<section title="Add an e-reader">
+<h1>Add an e-reader</h1>
+<p>This works on a Kindle, Kobo, PocketBook or Android device that runs <a href="https://koreader.rocks">KOReader</a>, a free reading app. Install that first, following its own instructions.</p>
+<ol>
+<li>On a computer, download <i>githubsync.koplugin.zip</i> from the plugin’s <a href="https://github.com/nhoelterhoff/githubsync.koplugin/releases/latest">latest release</a>.</li>
+<li>Connect the e-reader and extract the file into the folder <i>plugins</i> of KOReader. On a Kindle that is <i>koreader/plugins</i>. The folder in there must be called <i>githubsync.koplugin</i>.</li>
+<li>Restart KOReader and open <b>Tools</b>, then <b>GitHub Sync</b>, then <b>Sign in with GitHub</b>.</li>
+<li>Scan the code on the screen with your phone, allow the app and pick the same repository on the e-reader.</li>
+<li>Tap <b>Sync now</b>. Your books arrive.</li>
+</ol>
+<p>From then on it syncs when the e-reader is on Wi-Fi: on connecting, on waking up and when you close a book. Version 0.5.0 or later also shares your place.</p>
+<p>The <a href="https://github.com/nhoelterhoff/githubsync.koplugin">plugin’s page</a> has the folders for other devices, more settings and help.</p>
+</section>
+
+<section title="What goes where">
+<h1>What goes where</h1>
+<h2>Your place</h2>
+<p>Pagefold saves your place while you read and when you leave the app. When you open a book, it goes to the newest place from any device. If that was not what you wanted, tap <b>Go back</b>.</p>
+<h2>Highlights and notes</h2>
+<p>They are saved as plain text in the folder <i>notes</i>, one file for each book. The e-reader and the iPhone each write their own file, so neither can overwrite the other.</p>
+<p>Pagefold shows the highlights from your e-reader in the book. Highlights you make in Pagefold do not appear on the e-reader. You find them in the repository.</p>
+<h2>Finished books</h2>
+<p>At the end of a book, Pagefold offers to move it to the folder <i>archive</i>. Your notes are saved first. The book then leaves the e-reader too, and stays under <b>Archive</b> in Pagefold.</p>
+<h2>These guides</h2>
+<p>The two guides are part of the app. Your place and highlights in them stay on this phone and are never sent to GitHub.</p>
+</section>
+
+<section title="If something is stuck">
+<h1>If something is stuck</h1>
+<h2>A book does not appear</h2>
+<p>Check that it ends in <i>.epub</i> and lies in the folder <i>epubs</i>. Then tap the sync button in the library.</p>
+<h2>Pagefold cannot find the repository</h2>
+<p>The GitHub app has no access to it. Open <a href="https://github.com/apps/koreader-github-sync/installations/new">its settings on GitHub</a> and add the repository under <b>Only select repositories</b>.</p>
+<h2>GitHub signed you out</h2>
+<p>Tap <b>Sign in again</b>. Books and unsent notes stay on the phone.</p>
+<h2>The place on the e-reader is old</h2>
+<p>Close the book on the e-reader while it is on Wi-Fi, or tap <b>Sync now</b>. Check that its clock is right, because the newest place wins.</p>
+<h2>Anything else</h2>
+<p>Pagefold is free and open source. Questions and ideas are welcome on <a href="https://github.com/nhoelterhoff/pagefold/issues">its page on GitHub</a>.</p>
+</section>

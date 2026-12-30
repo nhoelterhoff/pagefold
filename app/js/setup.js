@@ -47,22 +47,22 @@ function install(next) {
     h('button', { class: 'quiet', onclick: next }, 'Continue in the browser instead'));
 }
 
-function welcome(next, back) {
-  show({ step: 'welcome', title: 'Your e-reader’s books, on your iPhone', back,
-    lead: 'Pagefold reads the same EPUBs as KOReader and picks up on the page where you stopped.' },
+function welcome(next, read, back) {
+  show({ step: 'welcome', title: 'Your books, on your iPhone', back,
+    lead: 'Read here, or on an e-reader with KOReader, and go on where you stopped on the other.' },
   h('ul', { class: 'steps pictures' },
     row('place', 'Starts where you stopped', 'It opens each book at the newest position from your e-reader.'),
     row('note', 'Keeps your notes', 'Highlights and notes are saved to your own GitHub repository.'),
     row('book', 'Works offline', 'Your books are on this phone. Changes are sent when you are back online.')),
-  h('button', { class: 'primary', onclick: next }, 'Get started'),
-  h('p', { class: 'fine' }, 'You need KOReader with the ', link(PLUGIN, 'GitHub Sync plugin'), ' and a GitHub account.'));
+  h('div', { class: 'pair' }, h('button', { class: 'primary', onclick: read }, 'Start reading'), h('button', { class: 'button', onclick: next }, 'Connect GitHub')),
+  h('p', { class: 'fine' }, 'Two short guides are waiting inside. For your own books you need a free GitHub account, and for an e-reader the ', link(PLUGIN, 'KOReader plugin'), '.'));
 }
 
-/** Resolves with a checked account. `finish` saves it and may throw. */
-export function setup(finish, account) {
+/** Calls `finish` with a checked account, which it saves, or with null to read without one. `direct` skips the welcome. */
+export function setup(finish, account, direct) {
   const connect = (back) => signIn({ show, account, back, done: finish });
-  if (account) { connect(() => finish(null)); return; }
-  const start = (back) => welcome(() => connect(() => start(back)), back);
+  if (account || direct) { connect(() => finish(null)); return; }
+  const start = (back) => welcome(() => connect(() => start(back)), () => finish(null), back);
   if (onIPhone() && !installed()) {
     const first = () => install(() => start(first));
     first();

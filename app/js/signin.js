@@ -9,6 +9,11 @@ import { h, link } from './ui.js';
 const NEW_TOKEN = `https://github.com/settings/personal-access-tokens/new?${new URLSearchParams({
   name: 'Pagefold', description: 'Reads books and saves notes and progress from the Pagefold app', expires_in: '366', contents: 'write',
 })}`;
+const LIBRARY = { name: 'my-library', description: 'Books and notes for KOReader and Pagefold' };
+// The same for a new repository, if Pagefold may not create it: only "Create repository" is left to tap.
+const NEW_REPOSITORY = `https://github.com/new?${new URLSearchParams({
+  ...LIBRARY, visibility: 'private', owner: '@me',
+})}`;
 const INSTALL = `${APP_URL}/installations/new`;
 
 const offline = (error) => error instanceof TypeError || error.name === 'TimeoutError';
@@ -51,6 +56,9 @@ export function signIn({ show, done, account, back }) {
     const github = new GitHub({ owner, repo, session: new Session(credentials) });
     const info = await github.info();
     if (!await github.canWrite()) throw new Error('read-only');
+    if (!account && !await github.exists('epubs')) {
+      await github.addBooksFolder().catch((error) => { throw [403, 404].includes(error.status) ? new Error('read-only') : error; });
+    }
     await done({ ...credentials, owner: info.owner.login, repo: info.name });
   }
 
@@ -144,7 +152,7 @@ export function signIn({ show, done, account, back }) {
     show({ step: 'token', title: 'Use a token', back: askCode, lead: 'A token of your own opens one repository and nothing else in your account.' },
       h('ol', { class: 'steps' },
         step('Open GitHub’s token page', 'The name, permission and one-year expiry are already filled in.', Object.assign(link(NEW_TOKEN, 'Open GitHub'), { className: 'button' })),
-        step('Choose your books repository', 'Under “Repository access”, tap “Only select repositories” and pick it.'),
+        step('Choose your books repository', 'Under “Repository access”, tap “Only select repositories” and pick it.', h('small', {}, 'None yet? ', link(NEW_REPOSITORY, 'Create one first'), '.')),
         step('Tap “Generate token” and copy it', 'GitHub shows it only once.'),
         step('Paste it here', null, h('div', { class: 'field' }, input, paste || null), h('small', {}, 'It stays on this device and is sent only to GitHub.'))),
       error, connect);
@@ -159,12 +167,52 @@ export function signIn({ show, done, account, back }) {
     if (app && !found.length) { askAccess(credentials); return; }
     const withBooks = (await Promise.all(found.slice(0, 20).map((r) => new GitHub({ session, ...parseRepository(r.full_name) })
       .exists('epubs').then((has) => has && r, () => null)))).filter(Boolean);
-    if (withBooks.length === 1) await check(credentials, parseRepository(withBooks[0].full_name));
+    if (withBooks.length === 1) { await check(credentials, parseRepository(withBooks[0].full_name)); return; }
+    // A repository made for this a moment ago has nothing in it, so there is nothing to ask.
+    const fresh = app && !withBooks.length ? (await Promise.all(found.slice(0, 20).map((r) => new GitHub({ session, ...parseRepository(r.full_name) })
+      .isEmpty().then((empty) => empty && r, () => null)))).filter(Boolean) : [];
+    if (fresh.length === 1) await check(credentials, parseRepository(fresh[0].full_name));
     else askRepository(credentials, withBooks.length ? withBooks : app ? found : found.filter((r) => r.private), withBooks.length > 0);
   }
 
-  /** Signed in, but the GitHub app may not open any repository yet. */
-  function askAccess(credentials) {
+  /** Signed in, but there is no repository yet that the GitHub app may open, or a new one is wanted next to `known`. */
+  function askAccess(credentials, known = []) {
+    const mine = ++screen;
+    const error = problem();
+    const make = h('button', { class: 'primary', onclick: async () => {
+      make.disabled = true;
+      make.textContent = 'Creating…';
+      error.say('');
+      const github = new GitHub({ session: new Session(credentials) });
+      let made;
+      try { made = await github.createRepository(LIBRARY.name, LIBRARY.description); } catch (e) {
+        if (mine !== screen) return;
+        const taken = e.status === 422 && /already exists/i.test(e.message);
+        if (e.status === 403 || e.status === 404 || taken) {
+          byHand(credentials, known, taken ? `You already have a repository called ${LIBRARY.name}. Give Pagefold access to it.` : 'GitHub did not let Pagefold create it, so please do it there.', taken);
+          return;
+        }
+        error.say(advice(e, credentials, 'your account'));
+        make.disabled = false;
+        make.textContent = 'Create my library';
+        return;
+      }
+      // GitHub can take a moment until a new repository answers.
+      for (let i = 0; mine === screen; i++) {
+        try { await check(credentials, parseRepository(made.full_name)); return; } catch (e) {
+          if (i < 3 && !offline(e)) { await new Promise((resolve) => { setTimeout(resolve, 1000); }); continue; }
+          if (mine === screen) byHand(credentials, known, 'Your library is created. Pagefold only needs access to it.', true);
+          return;
+        }
+      }
+    } }, 'Create my library');
+    show({ step: 'access', title: 'Make a place for your books', back: askCode, lead: 'You are signed in. Your books and notes live in a private repository of your own on GitHub.' },
+      h('p', {}, `Pagefold can make it for you. It is called ${LIBRARY.name}, and only you can see it.`),
+      error, make, h('button', { class: 'quiet', onclick: () => byHand(credentials, known) }, 'I have a repository, or want to create it myself'));
+  }
+
+  /** The same on GitHub's own pages, without the first step when the repository is `there`. */
+  function byHand(credentials, known, reason = '', there = false) {
     const mine = ++screen;
     const error = problem();
     const again = async (event) => {
@@ -173,16 +221,19 @@ export function signIn({ show, done, account, back }) {
       try {
         const found = await new GitHub({ session: new Session(credentials) }).installed();
         if (mine !== screen) return;
-        if (found.length) { document.removeEventListener('visibilitychange', again); await findBooks(credentials); }
+        const now = found.map((r) => r.full_name);
+        if (now.some((name) => !known.includes(name)) || (known.length && event?.type === 'click')) { document.removeEventListener('visibilitychange', again); await findBooks(credentials); }
         else if (event?.type === 'click') error.say('The GitHub app has no repository yet.');
       } catch (e) { error.say(advice(e, credentials, 'your repository')); }
     };
     document.addEventListener('visibilitychange', again);
-    show({ step: 'access', title: 'Choose your repository', back: askCode, lead: 'You are signed in. Now give the GitHub app access to the repository with your books, and only that one.' },
+    show({ step: 'access', title: 'Set it up on GitHub', back: () => askAccess(credentials, known), lead: reason || 'Pagefold needs a private repository for your books, and access to it.' },
       h('ol', { class: 'steps' },
-        step('Install the app on GitHub', 'Choose “Only select repositories” and pick your books repository.'),
-        step('Come back here', 'Pagefold continues by itself.')),
-      error, button('Choose on GitHub', INSTALL), h('button', { class: 'quiet', onclick: again }, 'I have done this'));
+        there ? null : step('Create the repository', 'The form is filled in. Tap “Create repository” at the end, then come back. If your e-reader already syncs with one, skip this.',
+          Object.assign(link(NEW_REPOSITORY, 'Create on GitHub'), { className: 'button' })),
+        step('Let Pagefold open it', 'Choose “Only select repositories”, pick the repository and tap “Install” or “Save”. Then come back, and Pagefold continues by itself.',
+          Object.assign(link(INSTALL, 'Give access on GitHub'), { className: 'button' }))),
+      error, h('button', { class: 'quiet', onclick: again }, 'I have done this'));
   }
 
   function askRepository(credentials, choices, haveBooks) {
@@ -198,11 +249,11 @@ export function signIn({ show, done, account, back }) {
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') pick(input.value); });
     show({ step: 'repository', title: 'Where are your books?', back: credentials.refresh ? askCode : askToken,
       lead: haveBooks ? 'More than one repository has a folder called epubs.'
-        : 'No repository with a folder called epubs was found. Choose the one your e-reader syncs with. You can add books later.' },
+        : 'No repository with a folder called epubs was found. Choose the one for your books, and Pagefold adds that folder to it.' },
     choices.length ? h('div', { class: 'rows' }, choices.map((r) => h('button', { onclick: () => pick(r.full_name) }, r.full_name))) : null,
     h('label', { for: 'repo' }, choices.length ? 'Another repository' : 'Repository'),
     h('div', { class: 'field' }, input, h('button', { class: 'side', onclick: () => pick(input.value) }, 'Open')),
-    error);
+    error, credentials.refresh ? h('button', { class: 'quiet', onclick: () => askAccess(credentials, choices.map((r) => r.full_name)) }, 'Create a new repository') : null);
   }
 
   askCode();
