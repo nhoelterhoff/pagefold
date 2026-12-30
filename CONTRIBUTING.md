@@ -23,7 +23,7 @@ The tests use a mock of GitHub, so they need no account. Sign-in with a code onl
 - **Keep the plugin's formats.** Positions, notes and progress files must stay readable by [githubsync.koplugin](https://github.com/nhoelterhoff/githubsync.koplugin).
 - **Add no runtime dependencies** and no requests to hosts other than GitHub's API and the sign-in relay.
 - **Add new app files to the list in `app/sw.js`**, or they are missing offline.
-- **`app/library/` is copied into every new library.** Keep `AGENTS.md` true for the KOReader plugin as well as for Pagefold. The plugin downloads these files and `app/guides/*.epub` from `main` when it creates a library, so keep their names.
+- **`app/library/` is copied into every new library.** Keep `AGENTS.md` true for the KOReader plugin as well as for Pagefold. The plugin downloads these files and `app/guides/*.epub` from `main` when it creates a library, so keep their names. Raise the version in all of them when you change one. Libraries that already exist are never updated by the app: their owners ask an agent to do it.
 - **Change the guide books in `guides/`**, then run `node guides/build.mjs` (with `--covers` after a change to a cover). A test checks that `app/guides/` matches.
 - **Use only text you may publish in fixtures.** Never commit your own books, notes or token.
 - After a change to `xpointer.js`, the position tests must still match KOReader. `tests/make-positions.lua` explains how to rebuild the expected text.
