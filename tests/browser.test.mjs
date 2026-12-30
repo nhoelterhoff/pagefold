@@ -900,6 +900,24 @@ test('sliding along the edges changes brightness and warmth, like KOReader', asy
   assert.equal(await light(), 'rgb(255, 196, 137)');
   assert.equal(await number(), before, 'the page stays');
   assert.equal(await page.locator('.panel').count(), 0);
+
+  // A swipe from the edge that drifts up or down turns the page and leaves the light alone.
+  const warm = await light();
+  const swipe = async (...points) => {
+    await page.mouse.move(...points[0]);
+    await page.mouse.down();
+    for (const point of points.slice(1)) await page.mouse.move(...point, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+  };
+  await swipe([350, 300], [230, 220]);
+  assert.equal(await light(), warm);
+  assert.equal(Number(await number()), Number(before) + 1);
+  await swipe([28, 300], [150, 390]);
+  assert.equal(await light(), warm);
+  assert.equal(await number(), before);
+  await swipe([28, 300], [60, 315], [70, 420]); // starts sideways, then bends down
+  assert.equal(await light(), warm);
 });
 
 test('the gutter lies on the fold and lines stay readable', async (t) => {

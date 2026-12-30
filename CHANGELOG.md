@@ -5,6 +5,7 @@ What is new for readers. Fixes go live as soon as they are ready, so the app can
 ## Unreleased
 
 - In the browser, sign in on GitHub's own page, without a code to type. The Home Screen app still uses the code.
+- Swiping from the edge of a page no longer changes the brightness or warmth by accident. Only a clearly vertical slide does.
 
 ## 0.0.1
 
