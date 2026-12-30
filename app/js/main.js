@@ -433,12 +433,13 @@ function metricButton(place) {
   } }, value && [h('b', {}, value), ' ', h('small', {}, label)]);
 }
 
-/** Menu, one number and bookmark in the strip, so the text gets the full height. The space between turns the page. */
+/** Menu, progress, one number and bookmark in the strip, so the text gets the full height. The progress line turns the page. */
 function readerRail(place, marked) {
   if (!hasRail()) { $('#rail').replaceChildren(); return; }
   $('#rail').replaceChildren(...[
     icon('more', 'Menu', showMenu),
-    h('button', { class: 'progress', 'aria-label': 'Next page', onclick: () => turn(1) }),
+    h('button', { class: 'progress', 'aria-label': 'Next page', onclick: () => turn(1) }, settings.footer && h('span', { class: 'track' },
+      h('span', { class: 'bar' }, h('i', { style: `height:${place.progress * 100}%` })), h('span', { class: 'chapter' }, place.chapter))),
     settings.footer && metricButton(place),
     icon('place', 'Bookmark this page', toggleBookmark, { 'aria-pressed': String(marked) })].filter(Boolean));
 }
