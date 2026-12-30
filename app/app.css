@@ -208,6 +208,14 @@ textarea { min-height: 120px; margin-bottom: 12px; resize: vertical; }
 .resume span { font-size: 14px; }
 .resume .plain b { font-size: 14px; }
 
+/* Reading without GitHub: the guides, and the way to more. */
+.shelf.guest { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.invitation { grid-column: 1 / -1; align-self: start; border-top: 1px solid var(--faint); padding-top: 18px; }
+.resume ~ .invitation { grid-column: auto; border: 0; padding: 0; }
+.invitation h2 { font: 700 20px/1.25 "Noto Serif", serif; margin: 0 0 6px; }
+.invitation p { margin: 0 0 14px; color: var(--soft); font-size: 15px; text-wrap: pretty; }
+.invitation .primary { width: 100%; max-width: 360px; }
+
 /* ---- iPhone Duo: the strip below the clock ---- */
 #rail { display: none; position: absolute; top: calc(var(--top) + 172px); right: 0; bottom: max(var(--bottom), 14px); width: var(--right); flex-direction: column; align-items: center; touch-action: none; }
 :scope.rail #rail { display: flex; }
@@ -228,6 +236,7 @@ textarea { min-height: 120px; margin-bottom: 12px; resize: vertical; }
 #rail .metric small { color: var(--soft); }
 @media (max-width: 600px) {
   :scope.rail .shelf { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 14px; padding: 18px 8px calc(var(--bottom) + 24px) 16px; }
+  :scope.rail .shelf.guest { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   :scope.rail .card:not(.resume) strong { font-size: 13px; }
   :scope.rail .card:not(.resume) small { font-size: 12px; }
   :scope.rail .card:not(.resume) .plain { inset: 5px; padding: 9px 5px; font-size: 12.5px; }
@@ -298,6 +307,8 @@ textarea { min-height: 120px; margin-bottom: 12px; resize: vertical; }
 .note { border: 1.5px solid var(--line); border-radius: 10px; padding: 14px; display: grid; gap: 10px; justify-items: start; }
 .primary.button { display: flex; color: var(--paper); }
 .body > .primary ~ .quiet { margin-top: 0; }
+.pair { display: flex; gap: 10px; margin-top: auto; }
+.pair > * { flex: 1 1 0; min-height: 52px; padding: 0 6px; font-size: 17px; border-radius: 10px; }
 .code { display: block; font: 700 30px/1.2 ui-monospace, Menlo, monospace; letter-spacing: .06em; margin-top: 8px; user-select: all; -webkit-user-select: all; }
 .waiting { text-align: center; color: var(--soft); min-height: 1.35em; }
 .quiet { min-height: 44px; text-decoration: underline; text-underline-offset: .2em; color: var(--soft); margin-top: auto; }
@@ -320,6 +331,8 @@ textarea { min-height: 120px; margin-bottom: 12px; resize: vertical; }
   .body > .primary, .quiet { margin-top: 8px; }
   .spread h1 { font-size: 36px; }
   .spread .intro p { font-size: 18px; max-width: 32ch; }
+  .shelf.guest { grid-template-columns: 1fr repeat(2, minmax(0, 25%)); column-gap: 32px; }
+  .shelf.guest:not(:has(.resume)) .invitation { grid-column: 1; grid-row: 1; border: 0; padding: 0 8% 0 0; }
   .shelf:has(.resume) { grid-template-columns: 1fr repeat(2, minmax(0, 25%)); column-gap: 32px; }
   .shelf .resume { grid-column: 1; grid-row: 1 / span var(--rows, 1); align-items: flex-start; border: 0; padding: 0; position: sticky; top: 0; }
   .shelf .resume .cover { flex-basis: 44%; }

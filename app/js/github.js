@@ -54,7 +54,8 @@ export class GitHub {
   async checked(response) {
     if (!response.ok) {
       const detail = await response.json().catch(() => ({}));
-      throw new GitHubError(response.status, detail.message || `GitHub answered ${response.status}`);
+      const why = (Array.isArray(detail.errors) ? detail.errors : []).map((e) => e?.message).filter(Boolean);
+      throw new GitHubError(response.status, [detail.message || `GitHub answered ${response.status}`, ...why].join(' '));
     }
     return response;
   }
@@ -95,6 +96,26 @@ export class GitHub {
       if (error.status === 409) return true; // an empty repository has nowhere to store it yet
       throw error;
     }
+  }
+
+  /** Needs the app's permission to create repositories. GitHub then lets the app open what it created. */
+  createRepository(name, description) {
+    return this.json('/user/repos', { method: 'POST', body: { name, description, private: true } });
+  }
+
+  /** A repository without a single commit, such as one that was just created. */
+  async isEmpty() {
+    try { await this.request(`${this.root}/commits?per_page=1`); return false; } catch (error) {
+      if (error.status === 409) return true;
+      throw error;
+    }
+  }
+
+  /** Makes the folder for books, which is all a new repository needs. In an empty one this is the first commit. */
+  async addBooksFolder() {
+    const text = 'Put your EPUB files in this folder. Pagefold and the KOReader plugin GitHub Sync pick them up from here.\n';
+    // Without a branch: an empty repository has none yet, and GitHub then creates the default one.
+    await this.json(`${this.root}/contents/epubs/README.md`, { method: 'PUT', body: { message: 'Add a folder for books', content: toBase64(text) } });
   }
 
   async tree() {

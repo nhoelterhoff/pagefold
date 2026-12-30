@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1600">
+<defs>
+<pattern id="s" width="20" height="18" patternUnits="userSpaceOnUse"><rect width="20" height="9" fill="#111"/></pattern>
+<pattern id="d" width="14" height="14" patternUnits="userSpaceOnUse"><rect width="14" height="14" fill="#fff"/><circle cx="7" cy="7" r="3.1" fill="#111"/></pattern>
+</defs>
+<rect width="1200" height="1600" fill="#fff"/>
+<text x="96" y="150" font-family="Noto Sans" font-weight="700" font-size="38" letter-spacing="9">PAGEFOLD GUIDE 1</text>
+<text font-family="Noto Serif" font-weight="700" font-size="172" letter-spacing="-3"><tspan x="88" y="350">Reading</tspan><tspan x="88" y="530">in Pagefold</tspan></text>
+<circle cx="600" cy="1050" r="350" fill="url(#s)"/>
+<path d="M96 1340H1104V1500H96z" fill="#111"/>
+<!-- the open book -->
+<path d="M600 1010 L1050 890 V1330 L600 1450z" fill="#fff" stroke="#111" stroke-width="12" stroke-linejoin="round"/>
+<path d="M600 1010 L150 890 V1330 L600 1450z" fill="url(#d)" stroke="#111" stroke-width="12" stroke-linejoin="round"/>
+<path d="M200 958 L550 1051 V1382 L200 1289z" fill="#fff"/>
+<g stroke="#111" stroke-width="13" fill="none">
+<path d="M232 1012l286 76M232 1062l286 76M232 1112l286 76M232 1162l286 76M232 1212l170 45"/>
+<path d="M664 1092l330-88M664 1142l330-88M664 1242l330-88M664 1292l330-88M664 1342l210-56"/></g>
+<path d="M664 1166l330-88v44l-330 88z" fill="#111"/>
+<path d="M930 916v136l36-32 36 14V897z" fill="#111"/>
+</svg>

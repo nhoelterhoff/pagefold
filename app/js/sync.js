@@ -7,6 +7,7 @@
 // Files the Kindle writes are never changed.
 import { Session } from './auth.js';
 import { GitHub, GitHubError } from './github.js';
+import { GUIDES, guide } from './guides.js';
 import { gitBlobSha, randomId } from './hash.js';
 import { luaList, parseLua } from './lua.js';
 import { notesPath, renderNotes } from './notes.js';
@@ -35,10 +36,12 @@ export function mergeAnnotations(a, b) {
   return [...byId.values()].sort((x, y) => (x.fraction ?? 0) - (y.fraction ?? 0) || (x.id < y.id ? -1 : 1));
 }
 
+const guideData = new Map();
+
 export class Sync extends EventTarget {
   async load() {
-    const [account, device, remote, lastSync] = await Promise.all(['account', 'device', 'remote', 'lastSync'].map((key) => kv.get(key)));
-    Object.assign(this, { account, device, remote: remote ?? [], lastSync: lastSync ?? null });
+    const [account, device, remote, lastSync, guest] = await Promise.all(['account', 'device', 'remote', 'lastSync', 'guest'].map((key) => kv.get(key)));
+    Object.assign(this, { account, device, remote: remote ?? [], lastSync: lastSync ?? null, guest: !account && Boolean(guest) });
     if (!device) await kv.set('device', this.device = randomId());
     if (this.account) this.useAccount();
     this.index();
@@ -69,7 +72,11 @@ export class Sync extends EventTarget {
     }
   }
 
+  /** Reading without GitHub: the guides are the library. */
+  async startAsGuest() { await kv.set('guest', this.guest = true); }
+
   library(folder = 'epubs') {
+    if (!this.account) return folder === 'epubs' ? GUIDES : [];
     return [...this.bySha.values()].filter((b) => b.folder === folder).sort((a, b) => b.name.localeCompare(a.name));
   }
 
@@ -77,6 +84,7 @@ export class Sync extends EventTarget {
 
   /** One full pass: list, download, push what is waiting. Concurrent calls share it. */
   refresh() {
+    if (!this.account) return Promise.resolve();
     this.running ??= this.pass().finally(() => { this.running = null; this.changed(); });
     this.changed();
     return this.running;
@@ -104,8 +112,19 @@ export class Sync extends EventTarget {
     }
   }
 
+  /** A book that is on the phone. The guides come with the app, which keeps them offline. */
+  stored(sha) {
+    const { file } = guide(sha) ?? {};
+    if (!file) return files.get(sha);
+    if (!guideData.has(sha)) {
+      guideData.set(sha, fetch(file).then((r) => { if (!r.ok) throw new Error('This guide could not be loaded'); return r.arrayBuffer(); })
+        .catch((error) => { guideData.delete(sha); throw error; }));
+    }
+    return guideData.get(sha);
+  }
+
   async download(sha) {
-    const stored = await files.get(sha);
+    const stored = await this.stored(sha);
     if (stored) return stored;
     const data = await this.github.blob(sha);
     if (await gitBlobSha(data) !== sha) throw new Error('The download was damaged. Try again.');
@@ -187,6 +206,7 @@ export class Sync extends EventTarget {
 
   /** The newest position from any other device, newer than `since`. */
   async latestPosition(sha, since = 0, online = navigator.onLine) {
+    if (guide(sha)) return null;
     let latest = null;
     const consider = (p) => { if (p && p.timestamp > (latest?.timestamp ?? since)) latest = p; };
     if (online && this.github) {
@@ -221,7 +241,7 @@ export class Sync extends EventTarget {
   savePosition(sha, position) {
     return this.update(sha, (b) => {
       b.position = { schema: 1, source: 'iPhone', contentSHA: sha, timestamp: now(), ...position };
-      b.progressDirty = true;
+      b.progressDirty = !guide(sha);
     });
   }
 
@@ -229,7 +249,7 @@ export class Sync extends EventTarget {
     return this.update(sha, (b) => {
       b.annotations = mergeAnnotations(b.annotations.filter((a) => a.id !== annotation.id),
         [{ ...annotation, updated: Date.now() }]);
-      b.notesDirty = true;
+      b.notesDirty = !guide(sha);
     });
   }
 
@@ -241,7 +261,7 @@ export class Sync extends EventTarget {
   }
 
   async push(sha, keepalive = false) {
-    if (!this.github || !navigator.onLine) return;
+    if (!this.github || !navigator.onLine || guide(sha)) return;
     await this.queue(async () => {
       await this.pushPosition(sha, keepalive);
       await this.pushAnnotations(sha);

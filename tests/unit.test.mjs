@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { build } from '../guides/build.mjs';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { gitBlobSha } from '../app/js/hash.js';
@@ -39,4 +40,10 @@ test('never writes to the file the Kindle owns', () => {
 
 test('hashes like Git', async () => {
   assert.equal(await gitBlobSha('hello\n'), 'ce013625030ba8dba906f756967f9e9ca394464a');
+});
+
+test('the guide books in the app are the ones built from guides/', () => {
+  for (const name of ['reading', 'library']) {
+    assert.ok(build(name).equals(readFileSync(new URL(`../app/guides/${name}.epub`, import.meta.url))), `run node guides/build.mjs for ${name}`);
+  }
 });

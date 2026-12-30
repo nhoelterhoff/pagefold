@@ -60,7 +60,7 @@ async function serveApi(github, t) {
 }
 
 async function connect(page) {
-  await page.click('text="Get started"');
+  await page.click('text="Connect GitHub"');
   await page.click('text="Use a token instead"');
   await page.fill('#token', 'secret-token');
   await page.click('text="Connect"');
@@ -366,12 +366,12 @@ test('Safari explains the Home Screen first, the installed app does not', async 
   assert.match(await page.innerText('#setup'), /menu button next to the address[\s\S]*Add to Home Screen[\s\S]*Open as Web App/);
   assert.equal(await page.locator('#setup input').count(), 0);
   await page.click('text="Continue in the browser instead"');
-  await page.waitForSelector('text="Get started"');
+  await page.waitForSelector('text="Connect GitHub"');
   const other = await visit(mockGitHub({}), t, { standalone: false, userAgent: SAFARI.replace('Version/27.1', 'CriOS/143.0') });
   await other.waitForSelector('#setup h1');
   assert.match(await other.innerText('#setup'), /works best in Safari/);
   const app = await visit(mockGitHub({}), t, { standalone: true, userAgent: SAFARI });
-  await app.waitForSelector('text="Get started"');
+  await app.waitForSelector('text="Connect GitHub"');
 });
 
 test('signs in with a code and renews the short-lived token', async (t) => {
@@ -388,12 +388,12 @@ test('signs in with a code and renews the short-lived token', async (t) => {
     for (let i = 0; i < 100 && (await account()).token !== token; i++) await page.waitForTimeout(100);
     assert.equal((await account()).token, token);
   };
-  await page.click('text="Get started"');
+  await page.click('text="Connect GitHub"');
   await page.waitForSelector('.code:has-text("ABCD-1234")');
   await page.waitForTimeout(1500);
   // iOS may close the app while GitHub is open. The same code still counts.
   await page.reload();
-  await page.click('text="Get started"');
+  await page.click('text="Connect GitHub"');
   await page.waitForSelector('.code:has-text("ABCD-1234")');
   assert.equal(github.relay.filter((r) => r === '/device').length, 1);
   github.allowed = true;
@@ -424,12 +424,103 @@ test('asks for the repository when the app has none, or there is a choice', asyn
   const github = mockGitHub({});
   Object.assign(github, { repos: [], allowed: true });
   const page = await visit(github, t);
-  await page.click('text="Get started"');
-  await page.waitForSelector('text="Choose your repository"');
+  await page.click('text="Connect GitHub"');
+  await page.waitForSelector('text="Make a place for your books"');
+  await page.click('text="I have a repository, or want to create it myself"');
   github.repos = ['me/library', 'me/other'];
   await page.click('text="I have done this"');
   await page.click('.rows >> text="me/library"');
   await page.waitForSelector('text="No books yet"');
+});
+
+test('a new repository needs nothing but access', async (t) => {
+  const github = mockGitHub({});
+  Object.assign(github, { repos: [], allowed: true, empty: true });
+  const page = await visit(github, t);
+  await page.click('text="Connect GitHub"');
+  await page.click('text="Create my library"');
+  await page.waitForSelector('text="Set it up on GitHub"'); // GitHub refused
+  assert.equal(github.asked.length, 1);
+  const form = new URL(await page.getAttribute('text="Create on GitHub"', 'href'));
+  assert.equal(form.origin + form.pathname, 'https://github.com/new');
+  assert.deepEqual([form.searchParams.get('name'), form.searchParams.get('visibility')], ['my-library', 'private']);
+  // Back from creating it, the app still has no access. Then it has, and the rest happens by itself.
+  await suspend(page, () => {});
+  await page.waitForTimeout(300);
+  assert.ok(await page.isVisible('text="Set it up on GitHub"'));
+  await suspend(page, () => { github.repos = ['me/library']; });
+  await page.waitForSelector('text="No books yet"');
+  await synced(page);
+  assert.deepEqual(github.writes, ['epubs/README.md']);
+  assert.equal(await page.getAttribute('text="Upload on GitHub"', 'href'), 'https://github.com/me/library/upload/main/epubs');
+});
+
+test('creates the private repository, but only when asked', async (t) => {
+  const github = mockGitHub({});
+  Object.assign(github, { repos: [], allowed: true, creates: 'taken' });
+  const page = await visit(github, t);
+  await page.click('text="Connect GitHub"');
+  await page.waitForSelector('text="Create my library"');
+  assert.deepEqual(github.asked, []);
+  await page.click('text="Create my library"');
+  await page.waitForSelector('text=/already have a repository called my-library/');
+  assert.equal(await page.locator('text="Create on GitHub"').count(), 0);
+  await page.click('.back');
+  github.creates = true;
+  await page.click('text="Create my library"');
+  await page.waitForSelector('text="No books yet"');
+  assert.deepEqual([github.asked[1].name, github.asked[1].private], ['my-library', true]);
+  assert.deepEqual(github.writes, ['epubs/README.md']);
+});
+
+test('without GitHub there are guides to read, and nothing about them is ever sent', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await visit(github, t);
+  const requests = [];
+  page.on('request', (r) => { if (!r.url().startsWith(base) && !/^(blob|data):/.test(r.url())) requests.push(r.url()); });
+  await page.click('text="Start reading"');
+  await page.waitForFunction(() => document.querySelectorAll('.shelf .card img').length === 2);
+  await open(page);
+  for (let i = 0; i < 2; i++) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(300); }
+  await highlight(page, 'Highlight');
+  await page.waitForFunction(() => document.querySelector('.marks .highlight i'));
+  await leave(page);
+  // The place and the library are still there after a restart.
+  await page.reload();
+  await page.waitForSelector('.card.resume:has-text("Reading in Pagefold")');
+  assert.deepEqual(requests, []);
+  const record = () => page.evaluate(async () => (await import('./js/store.js')).books.get('guide-reading'));
+  const kept = await record();
+  assert.ok(kept.position.progress > 0 && kept.annotations.length === 1);
+
+  // Connecting is one tap away, and going back returns to the library.
+  await page.click('.invitation >> text="Connect GitHub"');
+  await page.click('.back');
+  await page.click('.invitation >> text="Connect GitHub"');
+  await page.click('text="Use a token instead"');
+  await page.fill('#token', 'secret-token');
+  await page.click('text="Connect"');
+  await synced(page);
+  assert.equal(await page.locator('.card').count(), 1, 'only the own book');
+  assert.equal(await page.locator('.invitation').count(), 0);
+
+  // The guides are in the settings now, at the same place, and still private.
+  await page.click('[aria-label="Menu"]');
+  await page.click('text="Guide books"');
+  await page.click('.sheet .card:has-text("Reading in Pagefold")');
+  await page.waitForSelector('#reader:not([hidden])');
+  await page.waitForFunction(() => document.querySelector('.flow').textContent && !document.querySelector('.flow').style.visibility);
+  await page.waitForTimeout(400);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(300);
+  await highlight(page, 'Highlight');
+  await suspend(page, () => {});
+  await leave(page);
+  await page.click('[aria-label="Sync now"]');
+  await synced(page);
+  await page.waitForTimeout(500);
+  assert.equal((await record()).annotations.length, 2);
+  assert.deepEqual(github.writes, []);
 });
 
 test('says what is wrong with a token', async (t) => {
@@ -440,7 +531,7 @@ test('says what is wrong with a token', async (t) => {
     await page.click('text="Connect"');
     await page.waitForSelector(`.error:has-text("${message}")`);
   };
-  await page.click('text="Get started"');
+  await page.click('text="Connect GitHub"');
   await page.click('text="Use a token instead"');
   github.expired = true;
   await attempt('does not accept this token');
