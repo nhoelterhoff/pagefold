@@ -439,7 +439,8 @@ function readerRail(place, marked) {
   $('#rail').replaceChildren(...[
     icon('more', 'Menu', showMenu),
     h('button', { class: 'progress', 'aria-label': 'Next page', onclick: () => turn(1) }, settings.footer && h('span', { class: 'track' },
-      h('span', { class: 'bar' }, h('i', { style: `height:${place.progress * 100}%` })), h('span', { class: 'chapter' }, place.chapter))),
+      h('span', { class: 'bar' }, h('i', { style: `height:${place.progress * 100}%` }),
+        reader.chapterStarts().map((at) => h('b', { class: at < place.progress ? 'read' : '', style: `top:${at * 100}%` }))), h('span', { class: 'chapter' }, place.chapter))),
     settings.footer && metricButton(place),
     icon('place', 'Bookmark this page', toggleBookmark, { 'aria-pressed': String(marked) })].filter(Boolean));
 }

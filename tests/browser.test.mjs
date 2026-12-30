@@ -697,6 +697,10 @@ test('uses the strip beside the clock on the iPhone Duo', async (t) => {
   await page.waitForTimeout(200);
   const line1 = await line();
   assert.ok(line1.done > line0.done && line1.chapter, JSON.stringify(line1));
+  // Marks where chapters start: the ones already read stand out against the filled part.
+  const marks = await page.evaluate(() => [...document.querySelectorAll('#rail .bar b')].map((b) => [parseFloat(b.style.top), b.className, getComputedStyle(b).backgroundColor]));
+  assert.ok(marks.length >= 3, JSON.stringify(marks));
+  assert.ok(marks.every(([at], i) => at >= (marks[i - 1]?.[0] ?? 0) + 2 && at <= 98));
   const page1 = await firstWords(page);
   assert.notEqual(page1, page0);
   await touchStrip(page, 'Next page', -120); // a swipe that starts at the edge
