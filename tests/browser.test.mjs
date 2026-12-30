@@ -1008,3 +1008,69 @@ test('warm light takes out blue, always or in the evening', async (t) => {
   await page.click('text="Warm light: always"');
   await page.waitForFunction(() => document.querySelector('#warm').hidden);
 });
+
+test('menus and library follow the text size of iOS, the book does not', async (t) => {
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await open(page);
+  const sizes = () => page.evaluate(() => ({
+    ui: getComputedStyle(document.documentElement).getPropertyValue('--ui').trim(),
+    heading: parseFloat(getComputedStyle(document.querySelector('#toast')).fontSize),
+    book: parseFloat(getComputedStyle(document.querySelector('.flow')).fontSize),
+  }));
+  const before = await sizes();
+  await page.evaluate(async () => {
+    Object.defineProperty(Navigator.prototype, 'standalone', { configurable: true, get: () => true });
+    const real = window.getComputedStyle;
+    // What iOS answers for its body text at a large setting.
+    window.getComputedStyle = (element, ...rest) => (element.style.visibility === 'hidden' && !element.className ? { fontSize: '23px' } : real(element, ...rest));
+    const { followTextSize } = await import('./js/access.js');
+    followTextSize();
+    window.getComputedStyle = real;
+  });
+  const after = await sizes();
+  assert.equal(after.ui, '1.353');
+  assert.ok(after.heading > before.heading * 1.3);
+  assert.equal(after.book, before.book);
+});
+
+test('works without tap zones: buttons, focus, and scrolling by a screen reader', async (t) => {
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await open(page);
+  const number = async () => Number(/\d+/.exec(await status(page))[0]);
+  const first = await number();
+  const press = (name) => page.evaluate((selector) => { const b = document.querySelector(selector); b.focus(); b.click(); }, name);
+  await press('.to-next');
+  await page.waitForFunction(() => /\d/.test(document.querySelector('.page-turned').textContent));
+  assert.equal(await number(), first + 1);
+  await press('.to-previous');
+  await page.waitForTimeout(200);
+  assert.equal(await number(), first);
+  // A screen reader scrolls to the text it reads next, here on the following page.
+  while (await page.evaluate(() => { const clip = document.querySelector('.clip'); return clip.scrollWidth < clip.clientWidth * 1.5 || Boolean(document.querySelector('.flow.plate')); })) {
+    await press('.to-next');
+    await page.waitForTimeout(150);
+  }
+  const long = await number();
+  await page.evaluate(() => { const clip = document.querySelector('.clip'); clip.scrollLeft = clip.clientWidth; });
+  await page.waitForTimeout(300);
+  assert.equal(await number(), long + 1);
+  assert.equal(await page.evaluate(() => document.querySelector('.clip').scrollLeft), 0);
+  // A menu holds the focus, hides what is behind it, and gives the focus back.
+  await press('.to-menu');
+  await page.waitForSelector('.panel.up');
+  const state = () => page.evaluate(() => [document.querySelector('.clip').closest('[inert]') !== null, document.querySelector('#layer').contains(document.activeElement)]);
+  assert.deepEqual(await state(), [true, true]);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#layer').childElementCount);
+  assert.equal((await state())[0], false);
+  assert.ok(await page.evaluate(() => document.activeElement.classList.contains('to-menu')));
+});
+
+test('Increase Contrast makes the quiet text dark', async (t) => {
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  const soft = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--soft').trim());
+  const before = await soft();
+  await page.emulateMedia({ contrast: 'more' });
+  assert.notEqual(await soft(), before);
+  assert.equal(await soft(), '#222');
+});
