@@ -7,6 +7,7 @@ const SHELL = [
   ...['serif', 'sans'].flatMap((f) => ['400-normal', '400-italic', '700-normal', '700-italic'].map((v) => `fonts/noto-${f}-latin-${v}.woff2`)),
   'fonts/noto-serif-latin-ext-400-normal.woff2',
   'guides/reading.epub', 'guides/library.epub', 'guides/sample.epub',
+  'library/README.md', 'library/AGENTS.md', 'library/CLAUDE.md',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 

@@ -54,6 +54,7 @@ iOS gives web apps no background sync, so Pagefold catches up whenever it is on 
 | Path in the reading repository | Use |
 | --- | --- |
 | `epubs/`, `archive/` | Read. Books in `epubs/` are downloaded for offline reading. An empty repository gets `epubs/README.md`, and a library created by Pagefold the guides, once. |
+| `README.md`, `AGENTS.md`, `CLAUDE.md` | Written once, only to a library created by Pagefold, from [`app/library/`](app/library). They tell AI agents how to add books and use the notes. For a library you already have, copy them over yourself. |
 | `metadata/progress/<EPUB blob SHA>/<device>.json` | Read from every device. Pagefold writes only its own file, in the plugin's format. |
 | `metadata/*.metadata.lua` | Read for the e-reader's highlights, and for its position when it does not share progress. |
 | `notes/<book>.iphone.md` | Written by Pagefold in the plugin's notes format. |
