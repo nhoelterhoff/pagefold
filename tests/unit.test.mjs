@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import { gitBlobSha } from '../app/js/hash.js';
 import { luaList, parseLua } from '../app/js/lua.js';
 import { notesPath, renderNotes, renderSidecarNotes } from '../app/js/notes.js';
+import { VERSION } from '../app/js/version.js';
+import { changelog, sections } from '../scripts/release-notes.mjs';
 
 const fixture = (name) => readFileSync(new URL(`fixtures/${name}`, import.meta.url), 'utf8');
 
@@ -46,4 +48,12 @@ test('the guide books in the app are the ones built from guides/', () => {
   for (const name of ['reading', 'library']) {
     assert.ok(build(name).equals(readFileSync(new URL(`../app/guides/${name}.epub`, import.meta.url))), `run node guides/build.mjs for ${name}`);
   }
+});
+
+test('the newest release in the changelog is the version of the app', () => {
+  assert.deepEqual([...sections('# Changes\n\n## Unreleased\n\n## 1.2.0\n\n- One\n- Two\n\n## 1.1.0\n\n- Old\n')],
+    [['Unreleased', ''], ['1.2.0', '- One\n- Two'], ['1.1.0', '- Old']]);
+  assert.match(VERSION, /^\d+\.\d+\.\d+$/);
+  const [newest] = [...changelog().keys()].filter((heading) => heading !== 'Unreleased');
+  if (newest) assert.equal(newest, VERSION);
 });

@@ -1269,7 +1269,17 @@ test('suggestions go to a public form, with the device and nothing about the lib
     assert.equal(url.origin + url.pathname, 'https://github.com/nhoelterhoff/pagefold/issues/new');
     assert.deepEqual([...url.searchParams.keys()], ['template', 'device']);
     assert.equal(url.searchParams.get('template'), template);
-    assert.match(url.searchParams.get('device'), /Screen \d+ × \d+/);
+    assert.match(url.searchParams.get('device'), /Screen \d+ × \d+.*, Pagefold \d+\.\d+\.\d+ \(dev\)$/);
     assert.doesNotMatch(url.href, /sample|library|secret/i);
   }
+});
+
+test('the settings show the version that is running and lead to the changes', async (t) => {
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await page.evaluate(() => { window.open = (url) => { window.opened = url; }; });
+  await page.click('#library [aria-label="Menu"]');
+  const item = page.locator('.list button', { hasText: /^Version \d+\.\d+\.\d+/ });
+  assert.match(await item.textContent(), /\(dev\)/);
+  await item.click();
+  assert.equal(await page.evaluate(() => window.opened), 'https://github.com/nhoelterhoff/pagefold/blob/main/CHANGELOG.md');
 });

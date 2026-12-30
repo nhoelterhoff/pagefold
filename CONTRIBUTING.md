@@ -17,6 +17,47 @@ BROWSER=chromium npm run test:browser
 
 The tests use a mock of GitHub, so they need no account. Sign-in with a code only works on the published site, because the relay answers no other address. Use a token when you run the app locally. To try the app by hand, use a separate test repository.
 
+## Commits
+
+Start commit messages and pull request titles with a type, then say what changes for the reader or the code:
+
+| Type | For | Example |
+| --- | --- | --- |
+| `feat:` | Something new for readers | `feat: show the time left in the chapter` |
+| `fix:` | Something that did not work | `fix: start the voice on iOS` |
+| `docs:` | Guides and documentation only | `docs: explain how to add books` |
+| `chore:` | Everything else: tests, tools, code cleanup | `chore: update Playwright` |
+
+Add `!` when it needs a new major version, as in `feat!: store notes in one file`, and explain in the pull request what people have to do. Nothing checks this automatically.
+
+## Releases
+
+Every merge to `main` that touches `app/` goes live at once. A release is a milestone with a number and a list of changes. Fixes never wait for one.
+
+**Version numbers** follow [Semantic Versioning](https://semver.org), read for an app with saved data:
+
+| Raise | When | Example |
+| --- | --- | --- |
+| Major, 2.0.0 | Older versions of the app or the plugin can't read the saved data or the library any more, or people have to do something | Notes move to another folder |
+| Minor, 1.1.0 | There is something new, and everything saved still works | Read aloud |
+| Patch, 1.0.1 | Only fixes | Covers no longer jump |
+
+**Release notes** are the lines in [`CHANGELOG.md`](CHANGELOG.md). Add one under "Unreleased" in the same pull request as every `feat:` and `fix:` that readers can notice.
+
+- Write for someone who reads books, not code: what they can do now, or what works again, and where to find it.
+- Use one line per change, in plain words. Leave out file names, pull request numbers and internal changes.
+- Start with what matters most. If people have to do something, say it first.
+- Name no private books, libraries or people. Everyone can read it.
+
+**To release:**
+
+1. Read "Unreleased" as a whole: merge lines that belong together, and check that nothing is missing since the last release.
+2. In one pull request titled `chore: release 1.1.0`, rename "Unreleased" to `1.1.0` and raise `VERSION` in `app/js/version.js` to the same number. A test compares the two.
+3. Get the owner's approval of the number and the text. Merging publishes them.
+4. After the merge, the **Release** workflow creates the tag and the release on GitHub. Check that it is under [Releases](https://github.com/nhoelterhoff/pagefold/releases). Never create the tag by hand, and never move one. A mistake gets a new patch version.
+
+The files in `app/library/` have their own version, because they change less often and the plugin uses them too.
+
 ## Rules for changes
 
 - **Never write to a file the e-reader writes.** The README lists the files Pagefold may write.
