@@ -1302,3 +1302,199 @@ test('the settings show the version that is running and lead to the changes', as
   await item.click();
   assert.equal(await page.evaluate(() => window.opened), 'https://github.com/nhoelterhoff/pagefold/blob/main/CHANGELOG.md');
 });
+
+const ANDROID = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36';
+const hasBack = (page) => page.evaluate(() => 'CloseWatcher' in window);
+
+test('back on Android closes what is open, one step at a time, before it leaves the app', async (t) => {
+  const page = await visit(mockGitHub({ [`epubs/${NAME}`]: sample }), t, { userAgent: ANDROID });
+  if (!await hasBack(page)) { t.skip('this browser has no close requests'); return; }
+  const back = async () => { await page.keyboard.press('Escape'); await page.waitForTimeout(150); }; // the same request as Android's gesture
+  await page.click('text="Continue in the browser instead"');
+  await page.click('text="Connect my library"');
+  await page.click('text="Use a token instead"');
+  await page.waitForSelector('#token');
+  await back();
+  assert.match(await page.textContent('#setup h1'), /Connect GitHub/);
+  await back();
+  await connect(page);
+  await synced(page);
+
+  await page.click('#library [aria-label="Menu"]');
+  await page.click('text="Sign out"');
+  await page.waitForSelector('.box');
+  await back();
+  assert.equal(await page.locator('#layer > *').count(), 0);
+  await page.click('text="Archive"');
+  await back();
+  assert.equal(await page.getAttribute('text="Books"', 'aria-selected'), 'true');
+
+  await open(page);
+  await page.mouse.click(190, 20);
+  await page.click('text="Contents"');
+  await back();
+  assert.equal(await page.locator('#layer > *').count(), 0);
+  await page.mouse.click(190, 20);
+  await back();
+  assert.equal(await page.locator('#layer > *').count(), 0);
+  await highlight(page);
+  await back();
+  assert.equal(await page.locator('.box, .marks .selection i').count(), 0);
+  assert.ok(await page.isVisible('#reader'), 'the book is still open');
+
+  // After a link in the book, back returns to where it was.
+  const place = await firstWords(page);
+  await page.evaluate(() => {
+    const link = document.createElement('a');
+    link.dataset.href = document.querySelector('.flow').dataset.last ?? '';
+    link.className = 'try';
+    link.textContent = 'link';
+    link.style.cssText = 'position:fixed;left:150px;top:200px;z-index:9';
+    document.querySelector('.surface').append(link);
+  });
+  const chapter = await page.evaluate(async () => {
+    const { Epub } = await import('./js/epub.js');
+    const { files } = await import('./js/store.js');
+    const book = await Epub.open((await files.all())[0]);
+    return book.sections.at(-1).path;
+  });
+  await page.evaluate((path) => { document.querySelector('.try').dataset.href = `/${path}`; }, chapter);
+  await page.mouse.click(160, 210);
+  await page.waitForTimeout(500);
+  assert.notEqual(await firstWords(page), place);
+  await back();
+  await page.waitForTimeout(300);
+  assert.equal(await firstWords(page), place);
+
+  await back();
+  await page.waitForSelector('#library:not([hidden]) .card');
+  assert.ok(await page.isHidden('#reader'));
+  // Nothing is left to close, so the next one belongs to Android.
+  assert.equal(await page.evaluate(() => {
+    let mine = false;
+    const probe = new CloseWatcher();
+    probe.onclose = () => { mine = true; };
+    probe.requestClose();
+    return mine;
+  }), true);
+});
+
+test('Android offers to install, with the button of the browser once it is there', async (t) => {
+  const page = await visit(mockGitHub({}), t, { userAgent: ANDROID });
+  await page.waitForSelector('#setup h1:text-is("Install Pagefold")');
+  assert.match(await page.innerText('#setup'), /three dots[\s\S]*Install app/);
+  assert.doesNotMatch(await page.innerText('#setup'), /iPhone|iOS|Safari/);
+  const offer = (outcome) => page.evaluate((answer) => {
+    const event = new Event('beforeinstallprompt', { cancelable: true });
+    event.prompt = async () => { window.asked = (window.asked ?? 0) + 1; };
+    event.userChoice = Promise.resolve({ outcome: answer });
+    dispatchEvent(event);
+  }, outcome);
+  await offer('dismissed');
+  await page.click('#setup button:text-is("Install")');
+  await page.waitForSelector('text="Open your browser’s menu"'); // the button works once
+  assert.equal(await page.evaluate(() => window.asked), 1);
+  await offer('accepted');
+  await page.click('#setup button:text-is("Install")');
+  await page.waitForSelector('#setup h1:text-is("Pagefold is on its way")');
+  await page.click('text="Continue in the browser instead"');
+  assert.equal(await page.textContent('#setup h1'), 'Your books, on your phone');
+
+  // Later it is in the settings.
+  await page.click('text="Read the guides without GitHub"');
+  await page.click('#library [aria-label="Menu"]');
+  assert.doesNotMatch(await page.innerText('.list'), /iPhone|iOS/);
+  await offer('dismissed');
+  await page.click('text="Install Pagefold"');
+  assert.equal(await page.evaluate(() => window.asked), 3);
+});
+
+test('on Android the light can be changed beside the edge that belongs to back', async (t) => {
+  const page = await visit(mockGitHub({}), t, { userAgent: ANDROID, viewport: { width: 412, height: 839 } });
+  await page.click('text="Continue in the browser instead"');
+  await page.click('text="Read the guides without GitHub"');
+  await open(page);
+  await page.mouse.move(66, 300);
+  await page.mouse.down();
+  await page.mouse.move(66, 425, { steps: 6 });
+  await page.mouse.up();
+  assert.equal(await page.evaluate(() => document.querySelector('#warm').style.background), 'rgb(153, 153, 153)');
+});
+
+// Sizes in points, with what the clock, the camera and the home bar take away: top, right, bottom, left.
+const PHONES = {
+  'iPhone SE in Safari': [375, 553, [0, 0, 0, 0]],
+  'iPhone 16': [393, 852, [59, 0, 34, 0]],
+  'iPhone 17 Pro': [402, 874, [62, 0, 34, 0]],
+  'iPhone 17 Pro Max': [440, 956, [62, 0, 34, 0]],
+  'iPhone 17 Pro sideways': [874, 402, [0, 62, 21, 62]],
+  'small Android': [360, 640, [0, 0, 0, 0], ANDROID],
+  'Galaxy S': [360, 780, [0, 0, 24, 0], ANDROID],
+  Pixel: [412, 915, [0, 0, 24, 0], ANDROID],
+  'Pixel sideways': [915, 412, [0, 0, 24, 0], ANDROID],
+  'open Android foldable': [841, 701, [0, 0, 24, 0], ANDROID],
+};
+for (const [name, [width, height, edges, userAgent = SAFARI]] of Object.entries(PHONES)) {
+  test(`everything fits on: ${name}`, async (t) => {
+    const page = await visit(mockGitHub({}), t, { userAgent, viewport: { width, height }, standalone: userAgent === SAFARI ? true : undefined });
+    // Chromium can report real edges. WebKit gets them as styles.
+    const [top, right, bottom, left] = edges;
+    if (browser.browserType().name() === 'chromium') await (await page.context().newCDPSession(page)).send('Emulation.setSafeAreaInsetsOverride', { insets: { top, right, bottom, left } });
+    else await page.addStyleTag({ content: `:root { --top: ${top}px !important; --right: ${right}px !important; --bottom: ${bottom}px !important; --left: ${left}px !important; }` });
+    await page.evaluate(() => dispatchEvent(new Event('resize')));
+    const fits = async (where, scope) => {
+      await page.waitForTimeout(150);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name.replaceAll(' ', '-')}-${where}.png` });
+      assert.deepEqual(await page.evaluate(([selector, [top, right, , left]]) => {
+        const problems = [];
+        if (document.documentElement.scrollWidth > innerWidth) problems.push('the page is too wide');
+        for (const e of document.querySelectorAll(`${selector} :is(button, h1, h2, input, output, .heading)`)) {
+          const box = e.getBoundingClientRect();
+          if (!box.width || !box.height || e.closest('.spoken-only, .flow') || e.matches('.ribbon, .scrim')) continue;
+          const label = e.ariaLabel ?? e.textContent.slice(0, 30);
+          if (box.left < left - 1 || box.right > innerWidth - right + 1) problems.push(`${label}: ${Math.round(box.left)} to ${Math.round(box.right)} of ${innerWidth}`);
+          const top0 = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          let scrolls = e.parentElement;
+          while (scrolls && !/auto|scroll/.test(getComputedStyle(scrolls).overflowY)) scrolls = scrolls.parentElement;
+          if (!scrolls && (box.top < top - 1 || box.bottom > innerHeight + 1)) problems.push(`${label}: ${Math.round(box.top)} down to ${Math.round(box.bottom)} of ${innerHeight}`);
+          if (!scrolls && e.matches('button') && !e.contains(top0)) problems.push(`${label} is covered`);
+        }
+        return problems;
+      }, [scope, edges]), [], where);
+    };
+    if (userAgent === ANDROID) { await fits('install', '#setup'); await page.click('text="Continue in the browser instead"'); }
+    await page.waitForSelector('text="Connect my library"');
+    await fits('welcome', '#setup');
+    await page.click('text="Read the guides without GitHub"');
+    await page.waitForFunction(() => document.querySelectorAll('.shelf .card img').length === 3);
+    await fits('library', '#library');
+    await page.click('#library [aria-label="Menu"]');
+    await fits('settings', '#layer');
+    await page.click('[aria-label="Back to the library"]');
+    await page.click('.card');
+    await page.waitForSelector('text="Start reading"');
+    await fits('guide', '#layer');
+    await page.click('text="Start reading"');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(500);
+    await fits('page', '#reader');
+    const text = await page.evaluate(() => { const r = document.querySelector('.clip').getBoundingClientRect(); return [r.top, innerWidth - r.right, innerHeight - r.bottom, r.left]; });
+    assert.ok(text.every((gap, i) => gap >= edges[i]), `text keeps clear of the edges: ${text}`);
+
+    // One swipe is one page, wherever it starts.
+    const number = async () => Number((await status(page)).match(/\d+/)[0]);
+    const before = await number();
+    const step = (await status(page)).includes('–') ? 2 : 1;
+    await page.mouse.move(width - 20, height / 2);
+    await page.mouse.down();
+    await page.mouse.move(width - 160, height / 2, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+    assert.equal(await number(), before + step);
+
+    await page.mouse.click(width / 2, 20);
+    for (const tab of ['Page', 'Text', 'Display']) { await page.click(`.panel.down .tabs button:text-is("${tab}")`); await fits(`menu-${tab}`, '#layer'); }
+    await page.mouse.click(width / 2, height / 2);
+  });
+}
