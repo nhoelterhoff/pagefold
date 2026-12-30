@@ -42,7 +42,9 @@ Every merge to `main` that touches `app/` goes live at once. A release is a mile
 | Minor, 1.1.0 | There is something new, and everything saved still works | Read aloud |
 | Patch, 1.0.1 | Only fixes | Covers no longer jump |
 
-**Release notes** are the lines in [`CHANGELOG.md`](CHANGELOG.md). Add one under "Unreleased" in the same pull request as every `feat:` and `fix:` that readers can notice.
+**Before 1.0.0**, the app is still being tried out: raise the middle number for anything new and for changes that older versions can't read, and the last one for fixes. So 0.0.1 is followed by 0.0.2 or 0.1.0. The owner decides when it is ready for 1.0.0.
+
+**Release notes** are the lines in [`CHANGELOG.md`](CHANGELOG.md). Add one under "Unreleased", at the top, in the same pull request as every `feat:` and `fix:` that readers can notice. If the last release used up that heading, add it again.
 
 - Write for someone who reads books, not code: what they can do now, or what works again, and where to find it.
 - Use one line per change, in plain words. Leave out file names, pull request numbers and internal changes.
