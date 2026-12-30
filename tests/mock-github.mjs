@@ -5,7 +5,7 @@ export const blobSha = (data) => createHash('sha1').update(`blob ${Buffer.byteLe
 
 export function mockGitHub(initial) {
   const files = new Map(Object.entries(initial).map(([k, v]) => [k, Buffer.from(v)]));
-  const state = { files, writes: [], asked: [], creates: false, public: false, failOn: null, tokens: new Set(), offline: false, readOnly: false, expired: false, valid: null, allowed: false, relay: [], repos: ['me/library'], kindleTime: '2026-12-01T10:00:00Z' };
+  const state = { files, writes: [], asked: [], creates: false, accepted: false, public: false, failOn: null, tokens: new Set(), offline: false, readOnly: false, expired: false, valid: null, allowed: false, relay: [], repos: ['me/library'], kindleTime: '2026-12-01T10:00:00Z' };
   let pending;
   state.text = (path) => files.get(path)?.toString();
   state.handler = async (route) => {
@@ -18,7 +18,10 @@ export function mockGitHub(initial) {
     if (state.expired || (state.valid && request.headers().authorization !== `Bearer ${state.valid}`)) return json({ message: 'Bad credentials' }, 401);
     state.tokens.add(request.headers().authorization);
     const path = decodeURIComponent(new URL(request.url()).pathname);
-    if (path === '/user/installations') return json({ installations: state.repos.length ? [{ id: 1 }] : [] });
+    if (path === '/user') return json({ login: 'me' });
+    if (path === '/user/installations') {
+      return json({ installations: state.repos.length ? [{ id: 1, account: { login: 'me' }, html_url: 'https://github.com/settings/installations/1', permissions: { contents: 'write', ...(state.accepted ? { repository_creation: 'write' } : {}) } }] : [] });
+    }
     if (path === '/user/installations/1/repositories') return json({ repositories: state.repos.map((name) => ({ full_name: name, private: true, permissions: { push: true } })) });
     if (path === '/user/repos' && method === 'POST') {
       state.asked.push(request.postDataJSON());

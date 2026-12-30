@@ -206,7 +206,8 @@ export function signIn({ show, done, account, create = false, back }) {
     create = true;
     const mine = ++screen;
     const error = problem();
-    const make = h('button', { class: 'primary', onclick: async () => {
+    const make = h('button', { class: 'primary', onclick: () => createLibrary() }, 'Create my library');
+    async function createLibrary() {
       make.disabled = true;
       make.textContent = 'Creating…';
       error.say('');
@@ -217,8 +218,16 @@ export function signIn({ show, done, account, create = false, back }) {
         const taken = e.status === 422 && /already exists/i.test(e.message);
         const open = taken && known.find((name) => name.split('/')[1] === LIBRARY.name);
         if (open) { askRepository(credentials, [{ full_name: open }], true, `You already have a repository called ${LIBRARY.name}. Tap it to open it.`); return; }
-        if (e.status === 403 || e.status === 404 || taken) {
-          byHand(credentials, known, taken ? `You already have a repository called ${LIBRARY.name}. Give Pagefold access to it.` : 'GitHub did not let Pagefold create it, so please do it there.', taken);
+        if (taken) { byHand(credentials, known, `You already have a repository called ${LIBRARY.name}. Give Pagefold access to it.`, true); return; }
+        if (e.status === 403 || e.status === 404) {
+          const said = `GitHub’s answer: ${e.message} (${e.status})`;
+          const own = await github.ownInstallation().catch(() => undefined);
+          if (mine !== screen) return;
+          if (own && !own.permissions?.repository_creation) askPermission(credentials, known, own, said);
+          else {
+            byHand(credentials, known, own === null ? 'The GitHub app is not installed in your account yet, so it could not create the repository. Please do it on GitHub this once.'
+              : 'GitHub did not let Pagefold create it, so please do it there.', false, said);
+          }
           return;
         }
         error.say(advice(e, credentials, 'your account'));
@@ -234,14 +243,28 @@ export function signIn({ show, done, account, create = false, back }) {
           return;
         }
       }
-    } }, 'Create my library');
+    }
     show({ step: 'access', title: 'Make a place for your books', back: askCode, lead: 'You are signed in. Your books and notes live in a private repository of your own on GitHub.' },
       h('p', {}, `Pagefold makes it for you now, with a few guides in it. It is called ${LIBRARY.name}, and only you can see it.`),
       error, make, h('button', { class: 'quiet', onclick: () => byHand(credentials, known) }, 'Create it on GitHub myself'));
   }
 
+  /** The app is installed, but creating repositories is a newer permission, which everyone has to accept once. */
+  function askPermission(credentials, known, installation, said) {
+    screen++;
+    show({ step: 'permission', title: 'One permission is missing', back: () => askAccess(credentials, known),
+      lead: 'The GitHub app KOReader GitHub Sync may not create repositories in your account yet.' },
+    h('ol', { class: 'steps' },
+      step('Accept it on GitHub', 'At the top of the page, tap “Review request” and accept the new permission.',
+        Object.assign(link(installation.html_url, 'Open the app’s settings'), { className: 'button' })),
+      step('Come back here', 'Then try again.')),
+    h('p', { class: 'fine' }, said),
+    h('button', { class: 'primary', onclick: () => askAccess(credentials, known) }, 'Try again'),
+    h('button', { class: 'quiet', onclick: () => byHand(credentials, known) }, 'Create it on GitHub myself'));
+  }
+
   /** The same on GitHub's own pages, without the first step when the repository is `there`. */
-  function byHand(credentials, known, reason = '', there = false) {
+  function byHand(credentials, known, reason = '', there = false, said = '') {
     const mine = ++screen;
     const error = problem();
     const again = async (event) => {
@@ -266,7 +289,7 @@ export function signIn({ show, done, account, create = false, back }) {
           Object.assign(link(NEW_REPOSITORY, 'Create on GitHub'), { className: 'button' })),
         step('Let Pagefold open it', 'Choose “Only select repositories”, pick the repository and tap “Install” or “Save”. Then come back, and Pagefold continues by itself.',
           Object.assign(link(INSTALL, 'Give access on GitHub'), { className: 'button' }))),
-      error, h('button', { class: 'quiet', onclick: again }, 'I have done this'),
+      error, said ? h('p', { class: 'fine' }, said) : null, h('button', { class: 'quiet', onclick: again }, 'I have done this'),
       create ? null : h('button', { class: 'quiet', onclick: () => askAccess(credentials, known) }, 'Create a new library instead'));
   }
 

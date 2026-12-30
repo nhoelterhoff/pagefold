@@ -74,6 +74,12 @@ export class GitHub {
     return lists.flatMap((l) => l.repositories);
   }
 
+  /** Where the app is installed in the person's own account, with the permissions that were accepted there. */
+  async ownInstallation() {
+    const [{ login }, { installations }] = await Promise.all([this.json('/user'), this.json('/user/installations?per_page=100')]);
+    return installations.find((i) => i.account?.login === login) ?? null;
+  }
+
   info() { return this.json(this.root); }
 
   /** Is there a file or folder at this path? */
