@@ -28,6 +28,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # The package server sometimes stalls. Without this, apt waits until the job is cancelled.
+      - run: printf 'Acquire::Retries "5";\nAcquire::http::Timeout "15";\nAcquire::https::Timeout "15";\n' | sudo tee /etc/apt/apt.conf.d/99-stalls
       - run: npx playwright install --with-deps ${{ matrix.browser }}
       - run: npm run test:browser
         env:
