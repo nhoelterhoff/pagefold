@@ -1,6 +1,7 @@
 import { Epub } from './epub.js';
 import { GitHub } from './github.js';
-import { randomId } from './hash.js';
+import { GUIDES, guide } from './guides.js';
+import { gitBlobSha, randomId } from './hash.js';
 import { renderNotes, stamp } from './notes.js';
 import { DEFAULTS, Reader } from './reader.js';
 import { busy, describeScreen, hasRail, watchScreen } from './screen.js';
@@ -64,8 +65,8 @@ function explain(error) {
 
 // ---- sign in -------------------------------------------------------------------------------
 
-/** First start, or only a new sign-in for the library that is already here. */
-function showSetup(account) {
+/** First start, or only a new sign-in for the library that is already here. `direct` goes straight to connecting. */
+function showSetup(account, direct) {
   $('#library').hidden = true;
   $('#rail').replaceChildren();
   $('#splash')?.remove();
@@ -74,11 +75,13 @@ function showSetup(account) {
       await sync.connect(checked);
       navigator.storage?.persist?.();
       sync.refresh();
-    }
+    } else if (!sync.account) await sync.startAsGuest();
     closeSetup();
     await showLibrary();
-  }, account);
+  }, account, direct);
 }
+
+const connectGitHub = () => showSetup(undefined, true);
 
 // ---- library -------------------------------------------------------------------------------
 
@@ -87,9 +90,11 @@ const covers = new Map();
 /** Reads title and cover once per book and remembers them. */
 async function describe(sha) {
   const record = await sync.book(sha);
-  if (record.title !== undefined) return record;
-  const data = await files.get(sha);
+  if (record.title !== undefined && !guide(sha)) return record;
+  const data = await sync.stored(sha);
   if (!data) return record;
+  const edition = guide(sha) && await gitBlobSha(data); // a new version of the app can bring a new one
+  if (edition && record.edition === edition) return record;
   const book = await Epub.open(data);
   const cover = book.cover && book.zip.has(book.cover) ? await book.zip.bytes(book.cover).catch(() => null) : null;
   // Bytes, not a Blob: WebKit cannot always keep Blobs in IndexedDB.
@@ -97,6 +102,7 @@ async function describe(sha) {
     title: book.title, author: book.author, about: book.description,
     cover: cover && { bytes: cover.slice(), type: /\.svg$/i.test(book.cover) ? 'image/svg+xml' : '' },
   };
+  if (edition) { Object.assign(info, { edition, chars: await textLength(book) }); URL.revokeObjectURL(covers.get(sha)); covers.delete(sha); }
   book.close();
   return sync.update(sha, (b) => Object.assign(b, info));
 }
@@ -106,38 +112,48 @@ function coverUrl(sha, cover) {
   return covers.get(sha);
 }
 
+async function textLength(book) {
+  let chars = 0;
+  for (let i = 0; i < book.sections.length; i++) chars += (await book.plainText(i)).length;
+  return chars;
+}
+
+/** What the library shows about a book. */
+async function shelfItem(book, stored, backups) {
+  const ready = Boolean(guide(book.sha)) || stored.has(book.sha);
+  const info = await describe(book.sha).catch(() => ({}));
+  const backup = ready && !guide(book.sha) ? await sync.sidecar(book.sha, backups) : null;
+  const newest = [info.position, info.seen, backup && { timestamp: backup.time, progress: backup.progress }]
+    .filter(Boolean).sort((a, b) => b.timestamp - a.timestamp)[0];
+  const { timestamp: time = 0, progress } = newest ?? {};
+  const left = ready && info.chars && !(progress >= 0.995) ? duration(info.chars * (1 - (progress ?? 0))) : '';
+  return { book, ready, time, progress, left, author: info.author?.split('\n')[0], about: info.about,
+    url: coverUrl(book.sha, info.cover), title: info.title || book.name.replace(/\.epub$/i, '') };
+}
+
 let libraryRun = 0;
 const cards = new Map(); // what is on the shelf, to keep whatever did not change
 async function showLibrary() {
   const run = ++libraryRun;
   const [stored, backups] = await Promise.all([files.keys().then((keys) => new Set(keys)), sidecars.all()]);
-  const items = await Promise.all(sync.library(folder).map(async (book) => {
-    const ready = stored.has(book.sha);
-    const info = await describe(book.sha).catch(() => ({}));
-    const backup = ready ? await sync.sidecar(book.sha, backups) : null;
-    const newest = [info.position, info.seen, backup && { timestamp: backup.time, progress: backup.progress }]
-      .filter(Boolean).sort((a, b) => b.timestamp - a.timestamp)[0];
-    const { timestamp: time = 0, progress } = newest ?? {};
-    const left = ready && info.chars && !(progress >= 0.995) ? duration(info.chars * (1 - (progress ?? 0))) : '';
-    return { book, ready, time, progress, left, author: info.author?.split('\n')[0], about: info.about,
-      url: coverUrl(book.sha, info.cover), title: info.title || book.name.replace(/\.epub$/i, '') };
-  }));
+  const items = await Promise.all(sync.library(folder).map((book) => shelfItem(book, stored, backups)));
   if (run !== libraryRun || current) return;
   const header = libraryHeader();
   // Leave the books alone when nothing about them changed, so a sync never swallows a tap.
-  const drawn = JSON.stringify([folder, Boolean(sync.running) && !items.length, items]);
+  const guest = !sync.account && folder === 'epubs';
+  const drawn = JSON.stringify([folder, guest, Boolean(sync.running) && !items.length, items]);
   const shelf = $('.shelf');
   if (shelf?.dataset.drawn === drawn) $('#library header').replaceWith(header);
   else {
     const reading = folder === 'epubs' ? items.filter((i) => i.ready && i.progress > 0 && i.progress < 0.995).sort((a, b) => b.time - a.time)[0] : null;
     const others = items.filter((i) => i !== reading);
-    const nodes = [reading && keep(reading, resumeCard), ...others.map((i) => keep(i, card)), !items.length && emptyShelf()].filter(Boolean);
-    if (shelf?.dataset.folder === folder) {
+    const nodes = [reading && keep(reading, resumeCard), ...others.map((i) => keep(i, card)), !items.length && emptyShelf(), guest && invitation].filter(Boolean);
+    if (shelf?.dataset.folder === folder && shelf.classList.contains('guest') === guest) {
       // In place: a new shelf would stop a scroll under the finger and load every cover again.
       $('#library header').replaceWith(header);
       nodes.forEach((node, i) => { if (shelf.children[i] !== node) shelf.insertBefore(node, shelf.children[i] ?? null); });
       while (shelf.children.length > nodes.length) shelf.lastChild.remove();
-    } else $('#library').replaceChildren(header, h('div', { class: 'shelf', 'data-folder': folder }, nodes));
+    } else $('#library').replaceChildren(header, h('div', { class: guest ? 'shelf guest' : 'shelf', 'data-folder': folder }, nodes));
     $('.shelf').dataset.drawn = drawn;
     $('.shelf').style.setProperty('--rows', Math.max(1, Math.ceil(others.length / 2)));
   }
@@ -146,6 +162,11 @@ async function showLibrary() {
   if (!$('#library').hidden) libraryRail();
   measureBooks().catch(() => {});
 }
+
+/** For someone who reads without GitHub. One element, so drawing the library again leaves it alone. */
+const invitation = h('div', { class: 'invitation' }, h('h2', {}, 'Bring your own books'),
+  h('p', {}, 'Keep your EPUBs in a private GitHub repository, with your place and your notes.'),
+  h('button', { class: 'primary', onclick: connectGitHub }, 'Connect GitHub'));
 
 /** The card that is already there, if it would look the same. */
 function keep(item, make) {
@@ -170,20 +191,20 @@ function libraryRail() {
     item('book', 'Books', openFolder('epubs'), { 'aria-pressed': String(folder === 'epubs') }),
     item('archive', 'Archive', openFolder('archive'), { 'aria-pressed': String(folder === 'archive') }),
     h('span', { class: 'gap' }),
-    item('sync', sync.running ? 'Syncing…' : sync.lastSync && new Date(sync.lastSync).toDateString() === new Date().toDateString() ? syncedAt() : 'Sync',
+    !sync.account ? item('sync', 'Connect', connectGitHub, { 'aria-label': 'Connect GitHub' }) : item('sync', sync.running ? 'Syncing…' : sync.lastSync && new Date(sync.lastSync).toDateString() === new Date().toDateString() ? syncedAt() : 'Sync',
       () => sync.refresh(), { 'aria-label': 'Sync now', disabled: Boolean(sync.running) }),
     item('more', 'Settings', libraryMenu));
 }
 
 function libraryHeader() {
-  const status = sync.running ? 'Syncing…' : sync.error ? explain(sync.error)
+  const status = !sync.account ? 'Everything stays on this phone' : sync.running ? 'Syncing…' : sync.error ? explain(sync.error)
     : syncedAt() ? `Synced ${syncedAt()}` : 'Not synced yet';
   return h('header', { class: sync.error ? 'problem' : '' },
     h('div', { class: 'bar-row' },
       h('div', { class: 'places', role: 'tablist' }, [['epubs', 'Books'], ['archive', 'Archive']].map(([name, label]) => h('button', {
         role: 'tab', 'aria-selected': String(folder === name), onclick: openFolder(name),
       }, label))),
-      icon('sync', 'Sync now', () => sync.refresh(), { disabled: Boolean(sync.running) }),
+      sync.account && icon('sync', 'Sync now', () => sync.refresh(), { disabled: Boolean(sync.running) }),
       icon('more', 'Menu', libraryMenu)),
     h('small', { role: 'status' }, status),
     sync.error?.status === 401 ? h('button', { class: 'button', onclick: () => showSetup(sync.account) }, 'Sign in again') : null);
@@ -212,13 +233,15 @@ function resumeCard(item) {
 function emptyShelf() {
   if (sync.running) return h('p', { class: 'empty' }, 'Loading your books…');
   if (folder === 'archive') return h('p', { class: 'empty' }, 'Books you finish and archive appear here.');
+  const { owner, repo, branch } = sync.account;
   return h('div', { class: 'empty' }, glyph('book'), h('h2', {}, 'No books yet'),
-    h('p', {}, `Add an EPUB to the epubs folder of ${sync.account.repo}. It appears here at the next sync.`));
+    h('p', {}, `Add an EPUB to the epubs folder of ${repo}. It appears here when you come back.`),
+    Object.assign(link(`https://github.com/${owner}/${repo}/upload/${branch}/epubs`, 'Upload on GitHub'), { className: 'button' }));
 }
 
 function libraryMenu() {
   const item = (title, detail, onclick) => h('button', { onclick }, h('div', {}, title), detail ? h('small', {}, detail) : null);
-  const { owner, repo } = sync.account;
+  const { owner, repo } = sync.account ?? {};
   sheet('Settings', h('div', { class: 'list' },
     item(`Night mode: ${{ auto: 'like the iPhone', true: 'on', false: 'off' }[settings.night]}`, 'Light text on black. Like the iPhone means it follows Light and Dark in iOS.', async () => {
       await change('night', { auto: true, true: false, false: 'auto' }[settings.night]); libraryMenu();
@@ -227,9 +250,17 @@ function libraryMenu() {
       await change('warm', { off: 'evening', evening: 'always', always: 'off' }[settings.warm]); libraryMenu();
     }),
     item('How to turn pages and take notes', null, () => { closeLayer(); showGuide(); }),
+    ...(!sync.account ? [item('Connect GitHub', 'For your own books, and to share your place and notes with an e-reader', () => { closeLayer(); connectGitHub(); })] : [
+    item('Guide books', 'Reading in Pagefold, and setting up GitHub and an e-reader', showGuides),
     item('Sign in again', `Connected to ${owner}/${repo}`, () => { closeLayer(); showSetup(sync.account); }),
-    item('Sign out', 'Removes your books and sign-in from this phone', signOut),
+    item('Sign out', 'Removes your books and sign-in from this phone', signOut)]),
     h('div', { class: 'item' }, h('small', {}, 'Pagefold is free and open source. ', link('https://github.com/nhoelterhoff/pagefold', 'Get help or see the code')), h('small', {}, describeScreen()))), 'Back to the library');
+}
+
+/** The books that come with the app, for someone whose library holds their own. */
+async function showGuides() {
+  const items = await Promise.all(GUIDES.map((g) => shelfItem(g)));
+  sheet('Guide books', h('div', { class: 'shelf' }, items.map((i) => card(i))), 'Back to the library');
 }
 
 async function signOut() {
@@ -265,6 +296,7 @@ async function openBook(book) {
   try {
     toast('Opening…');
     const data = await sync.download(book.sha);
+    closeLayer(); // the guides open from a sheet
     if (book.folder === 'archive') await sync.update(book.sha, (b) => { b.keep = true; });
     await describe(book.sha);
     const epub = await Epub.open(data);
@@ -301,6 +333,7 @@ function resumed(position, how = 'exact') {
 
 async function checkOtherDevices(since, manual = false) {
   const { sha } = current;
+  if (guide(sha)) return;
   try {
     await sync.pullAnnotations(sha);
     if (current?.sha !== sha) return;
@@ -414,6 +447,12 @@ async function turn(direction) {
 }
 
 function finished() {
+  if (guide(current.sha) && !sync.account) {
+    dialog('The end of this guide', h('p', {}, 'Connect GitHub to read your own books here. You can also do it later from the library.'), [
+      ['Library', closeBook], ['Connect GitHub', async () => { await closeBook(); connectGitHub(); }, true],
+    ]);
+    return;
+  }
   if (current.folder !== 'epubs') { toast('The end'); return; }
   dialog('You finished this book', h('p', {}, 'Move it to archive/? Your notes are pushed first. The next sync on your e-reader backs up its own notes and then removes its copy.'), [
     ['Keep it'],
@@ -474,12 +513,12 @@ async function measureBooks() {
     for (const { sha } of [...sync.library('epubs'), ...sync.library('archive')]) {
       if (current) return;
       if ((await sync.book(sha)).chars !== undefined) continue;
-      const data = await files.get(sha);
+      const data = await sync.stored(sha);
       if (!data) continue;
       let chars = 0; // stays so for a book that cannot be read, or it would be tried again and again
       try {
         const book = await Epub.open(data);
-        for (let i = 0; i < book.sections.length; i++) chars += (await book.plainText(i)).length;
+        chars = await textLength(book);
         book.close();
       } catch { /* the book says what is wrong when it is opened */ }
       await sync.update(sha, (b) => { b.chars = chars; });
@@ -595,7 +634,7 @@ function showMenu() {
         h('div', { class: 'heading' }, reader.book.title || current.name),
         canSpeak && icon('speak', 'Read aloud', () => { closeLayer(); readAloud(); }),
         icon('undo', 'Previous location', () => { closeLayer(); reader.back(); }, { disabled: !reader.history.length }),
-        icon('sync', 'Position on other devices', () => { closeLayer(); checkOtherDevices(0, true); })),
+        !guide(current.sha) && icon('sync', 'Position on other devices', () => { closeLayer(); checkOtherDevices(0, true); })),
       h('div', { class: 'facts' }, h('div', {}, place.chapter), ...facts(place).map((line) => h('small', {}, line))),
       h('div', { class: 'tabs' }, [['Contents', showContents], ['Notes', showNotes], ['Search', showSearch], ['Go to', showSkim]]
         .map(([name, run]) => h('button', { onclick: run }, name)))),
@@ -934,13 +973,13 @@ async function start() {
   sync.addEventListener('change', () => {
     clearTimeout(redraw);
     const draw = () => {
-      if (current || !sync.account || !$('#setup').hidden) return;
+      if (current || (!sync.account && !sync.guest) || !$('#setup').hidden) return;
       if (busy()) redraw = setTimeout(draw, 120); else showLibrary();
     };
     redraw = setTimeout(draw, 80);
   });
   document.addEventListener('visibilitychange', () => {
-    if (!sync.account) return;
+    if (!sync.account && !sync.guest) return;
     if (document.hidden) {
       shownAt = 0; // nobody reads this page now, so it does not count
       shownPage = '';
@@ -955,7 +994,7 @@ async function start() {
     swipe: (direction) => { if (current && !layer.childElementCount) turn(direction); },
   });
 
-  if (!sync.account) showSetup();
+  if (!sync.account && !sync.guest) showSetup();
   else {
     navigator.storage?.persist?.().catch(() => {}); // or iOS may remove the books when space runs low
     await showLibrary();

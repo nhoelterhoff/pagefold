@@ -5,7 +5,7 @@ export const blobSha = (data) => createHash('sha1').update(`blob ${Buffer.byteLe
 
 export function mockGitHub(initial) {
   const files = new Map(Object.entries(initial).map(([k, v]) => [k, Buffer.from(v)]));
-  const state = { files, writes: [], tokens: new Set(), offline: false, readOnly: false, expired: false, valid: null, allowed: false, relay: [], repos: ['me/library'], kindleTime: '2026-12-01T10:00:00Z' };
+  const state = { files, writes: [], asked: [], creates: false, tokens: new Set(), offline: false, readOnly: false, expired: false, valid: null, allowed: false, relay: [], repos: ['me/library'], kindleTime: '2026-12-01T10:00:00Z' };
   let pending;
   state.text = (path) => files.get(path)?.toString();
   state.handler = async (route) => {
@@ -20,9 +20,18 @@ export function mockGitHub(initial) {
     const path = decodeURIComponent(new URL(request.url()).pathname);
     if (path === '/user/installations') return json({ installations: state.repos.length ? [{ id: 1 }] : [] });
     if (path === '/user/installations/1/repositories') return json({ repositories: state.repos.map((name) => ({ full_name: name, private: true, permissions: { push: true } })) });
+    if (path === '/user/repos' && method === 'POST') {
+      state.asked.push(request.postDataJSON());
+      if (state.creates === 'taken') return json({ message: 'Repository creation failed.', errors: [{ message: 'name already exists on this account' }] }, 422);
+      if (!state.creates) return json({ message: 'Resource not accessible by integration' }, 403);
+      state.empty = true;
+      state.repos.push('me/library');
+      return json({ full_name: 'me/library' }, 201);
+    }
     if (path === '/user/repos') return json(state.repos.map((name) => ({ full_name: name, private: true, permissions: { push: true } })));
     const rest = path.replace('/repos/me/library', '');
     if (rest === '') return json({ name: 'library', owner: { login: 'me' }, default_branch: 'main', permissions: { push: true } });
+    if (state.empty && /^\/(git|commits)/.test(rest)) return json({ message: 'Git Repository is empty.' }, 409);
     if (method === 'GET' && rest.startsWith('/git/trees/')) {
       return json({ tree: [...files].map(([p, data]) => ({ path: p, type: 'blob', sha: blobSha(data), size: data.length })) });
     }
@@ -41,6 +50,8 @@ export function mockGitHub(initial) {
       if ((current ? blobSha(current) : undefined) !== body.sha) return json({ message: 'sha does not match' }, body.sha ? 409 : 422);
       const data = Buffer.from(body.content, 'base64');
       files.set(name, data);
+      if (state.empty && body.branch) return json({ message: 'Branch main not found' }, 404);
+      state.empty = false;
       state.writes.push(name);
       return json({ content: { sha: blobSha(data) } });
     }
