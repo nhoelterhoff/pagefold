@@ -1,4 +1,5 @@
 # npx wrangler deploy --config relay/wrangler.toml
+# npx wrangler secret put CLIENT_SECRET --config relay/wrangler.toml   (the GitHub App's client secret, never in this file)
 name = "pagefold-signin"
 main = "worker.js"
 compatibility_date = "2026-12-01"
@@ -7,6 +8,7 @@ preview_urls = false
 
 [vars]
 ALLOWED_ORIGIN = "https://nhoelterhoff.github.io"
+CALLBACK = "https://nhoelterhoff.github.io/pagefold/" # the same as in the GitHub App's settings
 CLIENT_ID = "Iv23lihcW2z8JC3FKa8c" # public: the GitHub App of githubsync.koplugin
 
 [observability]

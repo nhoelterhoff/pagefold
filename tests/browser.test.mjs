@@ -95,6 +95,16 @@ async function visit(github, t, { serviceWorkers = 'block', standalone, userAgen
   return page;
 }
 
+/** GitHub's page for signing in, where the person decides at once. */
+async function githubPage(page, github, answer = (state) => `code=${'c'.repeat(20)}&state=${state}`) {
+  await page.context().route('https://github.com/login/oauth/authorize**', (route) => {
+    const asked = Object.fromEntries(new URL(route.request().url()).searchParams);
+    github.challenge = asked.code_challenge;
+    github.authorize = asked;
+    return route.fulfill({ contentType: 'text/html', body: `<script>location.replace('${base}?${answer(asked.state)}')</script>` });
+  });
+}
+
 const synced = (page) => page.waitForFunction(() => document.querySelector('#library header small')?.textContent.startsWith('Synced')
   && !document.querySelector('#library').innerText.includes('Tap to download'));
 const status = (page) => page.evaluate(() => document.querySelector('.status').dataset.place);
@@ -376,7 +386,7 @@ test('Safari explains the Home Screen first, the installed app does not', async 
 
 test('signs in with a code and renews the short-lived token', async (t) => {
   const github = mockGitHub({ [`epubs/${NAME}`]: sample });
-  const page = await visit(github, t);
+  const page = await visit(github, t, { standalone: true });
   const account = (change) => page.evaluate(async (values) => {
     const { kv } = await import('./js/store.js');
     const stored = await kv.get('account');
@@ -420,10 +430,70 @@ test('signs in with a code and renews the short-lived token', async (t) => {
   assert.equal((await account()).repo, 'library');
 });
 
+test('signs in on GitHub and comes back, without a code to type', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await visit(github, t);
+  const stored = () => page.evaluate(async () => (await import('./js/store.js')).kv.get('account'));
+  await githubPage(page, github);
+  await page.click('text="Connect my library"');
+  await page.click('text="Continue with GitHub"');
+  await synced(page);
+  assert.equal(new URL(page.url()).search, '', 'the answer does not stay in the address');
+  assert.equal(github.authorize.redirect_uri, 'https://nhoelterhoff.github.io/pagefold/');
+  assert.equal(github.authorize.code_challenge_method, 'S256');
+  assert.deepEqual(github.relay, ['/token code code_verifier']);
+  assert.equal((await stored()).web, true);
+
+  // Renewing says which kind of sign-in it is, because this one needs the relay's secret.
+  github.valid = 'something else';
+  await page.click('[aria-label="Sync now"]');
+  for (let i = 0; i < 100 && (await stored()).token !== 'ghu_2'; i++) await page.waitForTimeout(100);
+  assert.equal((await stored()).token, 'ghu_2');
+  assert.equal(github.relay.at(-1), '/token refresh_token via');
+
+  // Revoked: signing in again keeps the books.
+  Object.assign(github, { valid: 'revoked', refresh: 'revoked' });
+  await page.click('[aria-label="Sync now"]');
+  await page.click('header >> text="Sign in again"');
+  await page.click('text="Continue with GitHub"');
+  await synced(page);
+  assert.equal(await page.locator('.card').count(), 1);
+  assert.equal((await stored()).repo, 'library');
+
+  // A link with someone else's answer changes nothing.
+  const [before, calls] = [await stored(), github.relay.length];
+  await page.goto(`${base}?code=${'x'.repeat(20)}&state=made-up`);
+  await synced(page);
+  assert.deepEqual(await stored(), before);
+  assert.equal(github.relay.length, calls);
+});
+
+test('a sign-in that GitHub did not finish can be repeated, or done with a code', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await visit(github, t);
+  await githubPage(page, github, (state) => `error=access_denied&state=${state}`);
+  await page.click('text="Connect my library"');
+  await page.click('text="Continue with GitHub"');
+  await page.waitForSelector('.error:has-text("cancelled on GitHub")');
+  await page.goto(`${base}?code=${'x'.repeat(20)}&state=made-up`);
+  await page.waitForSelector('.error:has-text("not started here")');
+  assert.deepEqual(github.relay, []);
+  github.allowed = true;
+  await page.click('text="Use a code instead"');
+  await synced(page);
+});
+
+test('the Home Screen app signs in with a code', async (t) => {
+  const page = await visit(mockGitHub({}), t, { standalone: true });
+  await page.click('text="Connect my library"');
+  await page.waitForSelector('.code:has-text("ABCD-1234")');
+  assert.equal(await page.locator('text="Continue with GitHub"').count(), 0);
+});
+
 test('asks for the repository when the app has none, or there is a choice', async (t) => {
   const github = mockGitHub({});
   Object.assign(github, { repos: [], allowed: true });
-  const page = await visit(github, t);
+  const page = await visit(github, t, { standalone: true });
   await page.click('text="Connect my library"');
   await page.waitForSelector('text="Set it up on GitHub"');
   github.repos = ['me/library', 'me/other'];
@@ -437,7 +507,7 @@ const SEEDED = ['epubs/README.md', 'epubs/Reading in Pagefold.epub', 'epubs/Your
 test('a new library can be made on GitHub when Pagefold may not', async (t) => {
   const github = mockGitHub({});
   Object.assign(github, { repos: ['me/work'], allowed: true, empty: true });
-  const page = await visit(github, t);
+  const page = await visit(github, t, { standalone: true });
   await page.click('text="Create a new library"');
   await page.click('text="Create my library"');
   await page.waitForSelector('text="Set it up on GitHub"'); // GitHub refused
@@ -465,7 +535,7 @@ test('a new library can be made on GitHub when Pagefold may not', async (t) => {
 test('creates a private library with the guides in it, and what was marked in them', async (t) => {
   const github = mockGitHub({});
   Object.assign(github, { repos: [], allowed: true, creates: 'taken' });
-  const page = await visit(github, t);
+  const page = await visit(github, t, { standalone: true });
   // First the guides without GitHub, with a highlight.
   await page.click('text="Read the guides without GitHub"');
   await page.waitForFunction(() => document.querySelectorAll('.shelf .card img').length === 3);
@@ -515,7 +585,7 @@ test('creates a private library with the guides in it, and what was marked in th
 test('connecting adds nothing, and warns when the repository is public', async (t) => {
   const github = mockGitHub({ [`epubs/${NAME}`]: sample });
   Object.assign(github, { allowed: true, public: true });
-  const page = await visit(github, t);
+  const page = await visit(github, t, { standalone: true });
   await page.click('text="Connect my library"');
   await page.waitForSelector('text="This repository is public"');
   await page.click('text="Use it although it is public"');

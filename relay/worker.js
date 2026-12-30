@@ -1,8 +1,9 @@
 // Sign-in relay for Pagefold, a Cloudflare Worker.
 //
-// GitHub does not let web pages read the two answers of its device sign-in, so this passes them on.
-// It is not a general proxy: it only calls the two addresses below, only for Pagefold's GitHub App,
-// and only answers Pagefold's own site. It stores and logs nothing, and has no secret.
+// GitHub does not let web pages read the answers of its sign-in, and asks for the app's secret when someone
+// comes back from its own page. A web page cannot keep a secret, so this adds it. It is not a general proxy:
+// it only calls the two addresses below, only for Pagefold's GitHub App, and only answers Pagefold's own site.
+// It stores and logs nothing. CLIENT_SECRET is a Cloudflare secret and is never part of an answer.
 // Books, notes and positions never come through here.
 const CODE = 'https://github.com/login/device/code';
 const TOKEN = 'https://github.com/login/oauth/access_token';
@@ -29,15 +30,23 @@ export default {
     if (pathname === '/token') {
       if (Number(request.headers.get('content-length') ?? 0) > 2048) return answer(413, { error: 'too_large' });
       const form = new URLSearchParams((await request.text()).slice(0, 2048));
-      const [device, refresh] = [form.get('device_code'), form.get('refresh_token')];
-      const valid = (value) => /^[\w-]{20,512}$/.test(value ?? '');
-      if (valid(device) && refresh === null) {
-        send.set('grant_type', 'urn:ietf:params:oauth:grant-type:device_code');
-        send.set('device_code', device);
-      } else if (valid(refresh) && device === null) {
-        send.set('grant_type', 'refresh_token');
-        send.set('refresh_token', refresh);
-      } else return answer(400, { error: 'invalid_request' });
+      const grants = ['device_code', 'refresh_token', 'code'].filter((name) => form.has(name));
+      const value = form.get(grants[0]);
+      if (grants.length !== 1 || !/^[\w-]{20,512}$/.test(value)) return answer(400, { error: 'invalid_request' });
+      // Tokens from a sign-in with a code to type are renewed without the secret, so they do not depend on it.
+      if (grants[0] === 'code' || form.get('via') === 'web') {
+        if (!env.CLIENT_SECRET || !env.CALLBACK) return answer(501, { error: 'not_configured' });
+        send.set('client_secret', env.CLIENT_SECRET);
+      }
+      if (grants[0] === 'device_code') send.set('grant_type', 'urn:ietf:params:oauth:grant-type:device_code');
+      if (grants[0] === 'refresh_token') send.set('grant_type', 'refresh_token');
+      send.set(grants[0], value);
+      if (grants[0] === 'code') {
+        const verifier = form.get('code_verifier') ?? '';
+        if (!/^[\w.~-]{43,128}$/.test(verifier)) return answer(400, { error: 'invalid_request' });
+        send.set('code_verifier', verifier);
+        send.set('redirect_uri', env.CALLBACK);
+      }
     } else if (pathname !== '/device') return answer(404, { error: 'not_found' });
 
     try {

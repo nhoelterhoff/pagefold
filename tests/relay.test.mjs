@@ -33,6 +33,28 @@ test('passes on only the two sign-in steps, always for this app', async () => {
   ]);
 });
 
+test('adds the secret only where GitHub needs it, and never shows it', async () => {
+  const extra = { CLIENT_SECRET: 'top-secret', CALLBACK: 'https://site.example/app/' };
+  const [code, verifier] = ['c'.repeat(20), 'v'.repeat(43)];
+  reply.body = { access_token: 'ghu_1', client_secret: 'top-secret' };
+  const answer = await ask('/token', { code, code_verifier: verifier, redirect_uri: 'https://evil.example/', client_secret: 'x' }, { extra });
+  assert.deepEqual(await answer.json(), { access_token: 'ghu_1' });
+  await ask('/token', { refresh_token: DEVICE, via: 'web' }, { extra });
+  await ask('/token', { refresh_token: DEVICE }, { extra });
+  await ask('/device', {}, { extra });
+  assert.deepEqual(calls.map(([, body]) => Object.fromEntries(new URLSearchParams(body))), [
+    { client_id: 'Iv-test', client_secret: 'top-secret', code, code_verifier: verifier, redirect_uri: 'https://site.example/app/' },
+    { client_id: 'Iv-test', client_secret: 'top-secret', refresh_token: DEVICE, grant_type: 'refresh_token' },
+    { client_id: 'Iv-test', refresh_token: DEVICE, grant_type: 'refresh_token' },
+    { client_id: 'Iv-test' },
+  ]);
+  calls.length = 0;
+  assert.equal((await ask('/token', { code }, { extra })).status, 400, 'no verifier');
+  assert.equal((await ask('/token', { code, code_verifier: verifier })).status, 501, 'no secret set');
+  assert.equal((await ask('/token', { code, device_code: DEVICE }, { extra })).status, 400);
+  assert.equal(calls.length, 0);
+});
+
 test('refuses everything else without calling GitHub', async () => {
   const cases = [
     [403, ask('/device', {}, { origin: 'https://evil.example' })], [403, ask('/device', {}, { origin: null })],

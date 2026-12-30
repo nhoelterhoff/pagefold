@@ -1,4 +1,5 @@
 // First start: add to the Home Screen, a short welcome, then sign in.
+import { WEB_SIGN_IN } from './config.js';
 import { signIn } from './signin.js';
 import { glyph, h, link } from './ui.js';
 
@@ -60,16 +61,19 @@ function welcome({ create, connect, read, back }) {
 
 /**
  * Calls `finish` with a checked account, which it saves, and whether its library was just created,
- * or with null to read without one. `guest` is someone who already does.
+ * or with null to read without one. `guest` is someone who already does. `returned` comes back from GitHub's page.
  */
-export function setup(finish, account, guest) {
+export function setup(finish, account, guest, returned) {
   const stop = () => finish(null);
-  if (account) { signIn({ show, account, back: stop, done: finish }); return; }
+  // iOS may bring someone who left a Home Screen app back to Safari, which keeps its own data. The code works there.
+  const web = WEB_SIGN_IN && navigator.standalone !== true;
+  if (account) { signIn({ show, account, web, returned, back: stop, done: finish }); return; }
   const start = (back) => {
-    const go = (create) => () => signIn({ show, create, back: () => start(back), done: finish });
+    const go = (create) => () => signIn({ show, create, web, back: () => start(back), done: finish });
     welcome({ create: go(true), connect: go(false), read: !guest && stop, back });
   };
-  if (guest) start(stop);
+  if (returned) signIn({ show, create: Boolean(returned.context?.create), web, returned, back: () => start(guest && stop), done: finish });
+  else if (guest) start(stop);
   else if (onIPhone() && !installed()) {
     const first = () => install(() => start(first));
     first();

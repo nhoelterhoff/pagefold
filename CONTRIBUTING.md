@@ -15,7 +15,7 @@ BROWSER=webkit npm run test:browser
 BROWSER=chromium npm run test:browser
 ```
 
-The tests use a mock of GitHub, so they need no account. Sign-in with a code only works on the published site, because the relay answers no other address. Use a token when you run the app locally. To try the app by hand, use a separate test repository.
+The tests use a mock of GitHub, so they need no account. Signing in with GitHub only works on the published site, because the relay answers no other address. Use a token when you run the app locally. To try the app by hand, use a separate test repository.
 
 ## Rules for changes
 

@@ -1,3 +1,4 @@
+import { comingBack } from './auth.js';
 import { Epub } from './epub.js';
 import { GitHub } from './github.js';
 import { GUIDES, guide } from './guides.js';
@@ -66,7 +67,7 @@ function explain(error) {
 // ---- sign in -------------------------------------------------------------------------------
 
 /** First start, or only a new sign-in for the library that is already here. `direct` goes straight to connecting. */
-function showSetup(account, direct) {
+function showSetup(account, direct, returned) {
   $('#library').hidden = true;
   $('#rail').replaceChildren();
   $('#splash')?.remove();
@@ -79,7 +80,7 @@ function showSetup(account, direct) {
     } else if (!sync.account) await sync.startAsGuest();
     closeSetup();
     await showLibrary();
-  }, account, direct);
+  }, account, direct, returned);
 }
 
 const connectGitHub = () => showSetup(undefined, true);
@@ -998,7 +999,10 @@ async function start() {
     swipe: (direction) => { if (current && !layer.childElementCount) turn(direction); },
   });
 
-  if (!sync.account && !sync.guest) showSetup();
+  const returned = await comingBack();
+  // A link that did not start here means nothing to someone who is signed in.
+  if (returned && (returned.context || !sync.account)) showSetup(sync.account, Boolean(sync.guest), returned);
+  else if (!sync.account && !sync.guest) showSetup();
   else {
     navigator.storage?.persist?.().catch(() => {}); // or iOS may remove the books when space runs low
     await showLibrary();

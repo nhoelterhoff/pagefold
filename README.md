@@ -21,7 +21,7 @@ To look around first, tap **Read the guides without GitHub**. Your place and not
 
 You can use a fine-grained token instead, with **Contents: Read and write** for only your reading repository. The app opens GitHub's form with the right values filled in.
 
-Your sign-in is stored on the phone. Books, notes and positions go directly between the phone and `api.github.com`. GitHub does not let web pages finish a sign-in with a code, so those two steps, and renewing the sign-in, pass through a [small relay](relay/worker.js) that stores and logs nothing. The page's Content Security Policy blocks every other address. [Security](SECURITY.md) explains the limits.
+Your sign-in is stored on the phone. Books, notes and positions go directly between the phone and `api.github.com`. GitHub does not let web pages finish a sign-in, so that step, and renewing the sign-in, pass through a [small relay](relay/worker.js) that stores and logs nothing. The page's Content Security Policy blocks every other address. [Security](SECURITY.md) explains the limits.
 
 ## Reading
 
@@ -71,7 +71,7 @@ KOReader stores positions as XPointers such as `/body/DocFragment[4]/body/p[10]/
 
 ## Publish your own copy
 
-Fork this repository, turn on Actions in the fork, and set **Settings → Pages → Source** to **GitHub Actions**. For sign-in with a code, deploy the relay with `npx wrangler deploy --config relay/wrangler.toml` after setting `ALLOWED_ORIGIN` to your site, and put its address in `app/js/config.js` and in the Content Security Policy in `app/index.html`. Signing in with a token works without it. Then run the **Publish** workflow once. After that, every push to `main` that changes `app/` publishes the site.
+Fork this repository, turn on Actions in the fork, and set **Settings → Pages → Source** to **GitHub Actions**. For sign-in with a code, deploy the relay with `npx wrangler deploy --config relay/wrangler.toml` after setting `ALLOWED_ORIGIN` to your site, and put its address in `app/js/config.js` and in the Content Security Policy in `app/index.html`. For signing in on GitHub's own page, also set `CALLBACK` there and in `config.js`, add the same address as a callback URL in the GitHub App, and store the app's client secret with `npx wrangler secret put CLIENT_SECRET --config relay/wrangler.toml`. Without a secret, set `WEB_SIGN_IN` to `false`. Signing in with a token works without the relay. Then run the **Publish** workflow once. After that, every push to `main` that changes `app/` publishes the site.
 
 ## Contribute
 
