@@ -809,7 +809,10 @@ test('starts on a screen in the color it was left in, which matches the launch p
     image.src = link.href;
     await image.decode();
     const [width, height, scale] = link.media.match(/\d+/g).map(Number);
-    return image.naturalWidth === width * scale && image.naturalHeight === height * scale;
+    const context = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
+    context.drawImage(image, 0, 0);
+    const paper = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).join();
+    return image.naturalWidth === width * scale && image.naturalHeight === height * scale && paper === (link.media.includes('dark') ? '0,0,0' : '246,245,241');
   })));
   assert.ok(pictures.length >= 28 && pictures.every(Boolean));
 });
