@@ -2,6 +2,10 @@
 
 What is new for readers. Fixes go live as soon as they are ready, so the app can already contain what is listed under "Unreleased". Settings shows the version and the date of the app on your phone.
 
+## Unreleased
+
+- Swiping from the edge of a page no longer changes the brightness or warmth by accident. Only a clearly vertical slide does.
+
 ## 0.0.1
 
 The first release: a reader for iPhone that looks and behaves like KOReader, and shares books, reading position and notes with your e-reader through GitHub.
