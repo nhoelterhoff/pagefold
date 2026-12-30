@@ -665,6 +665,45 @@ test('the gutter lies on the fold and lines stay readable', async (t) => {
   assert.ok((await clip()).width > 600);
 });
 
+test('the library stays put while it is scrolled and synced', async (t) => {
+  const many = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`epubs/Book ${i + 10}.epub`, Buffer.concat([sample, Buffer.from([i])])]));
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample, ...many }), t);
+  await page.waitForFunction(() => document.querySelectorAll('.shelf .card').length > 20);
+  await page.waitForTimeout(1500);
+  const moved = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+    const finger = (type, on) => { const event = new Event(type); event.touches = on ? [{}] : []; dispatchEvent(event); };
+    const shelf = document.querySelector('.shelf');
+    window.shelf = shelf;
+    window.card = shelf.children[5];
+    const meta = document.querySelector('meta[name=viewport]');
+    let flips = 0;
+    new MutationObserver((list) => { flips += list.length; }).observe(meta, { attributes: true });
+    finger('touchstart', true);
+    shelf.scrollTop = 300;
+    // The bounce at the end of a list: iOS shifts the page and brings it back by itself.
+    let shift = 0;
+    let corrections = 0;
+    Object.defineProperty(visualViewport, 'offsetTop', { get: () => shift, configurable: true });
+    const { scrollTo } = window;
+    window.scrollTo = (...to) => { corrections++; scrollTo.apply(window, to); };
+    for (shift = 30; shift > 0; shift -= 5) { visualViewport.dispatchEvent(new Event('scroll')); await wait(50); }
+    visualViewport.dispatchEvent(new Event('scroll'));
+    finger('touchend', false);
+    await wait(600);
+    const bounce = [corrections, flips];
+    // A shift that stays is put right.
+    shift = 30;
+    visualViewport.dispatchEvent(new Event('scroll'));
+    await wait(600);
+    return { bounce, stays: corrections > 0, top: shelf.scrollTop };
+  });
+  assert.deepEqual(moved, { bounce: [0, 0], stays: true, top: 300 });
+  await page.click('[aria-label="Sync now"]:visible');
+  await page.waitForTimeout(1200);
+  assert.deepEqual(await page.evaluate(() => [document.querySelector('.shelf') === window.shelf, window.shelf.children[5] === window.card, window.shelf.scrollTop]), [true, true, 300]);
+});
+
 test('reads aloud across pages and chapters, and stops when asked', async (t) => {
   const page = await visit(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
   await page.addInitScript(() => {
@@ -673,9 +712,15 @@ test('reads aloud across pages and chapters, and stops when asked', async (t) =>
     window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
     let timer;
     const synth = {
-      speaking: false,
-      speak(u) { synth.speaking = true; window.spoken.push(u.text); const end = () => { if (window.hold) timer = setTimeout(end, 20); else { synth.speaking = false; u.onend(); } }; timer = setTimeout(end, 20); },
-      cancel() { clearTimeout(timer); synth.speaking = false; },
+      speaking: false, pending: false, paused: false,
+      getVoices: () => [{ lang: 'en-US', name: 'Bells', voiceURI: 'com.apple.speech.synthesis.voice.Bells' }, { lang: 'en-US', name: 'Samantha', voiceURI: 'com.apple.voice.compact.en-US.Samantha' }],
+      speak(u) {
+        if (performance.now() - (synth.stopped ?? -1000) < 200) return; // iOS drops it, without an event
+        window.voice = u.voice?.name;
+        synth.speaking = true; window.spoken.push(u.text); const end = () => { if (window.hold) timer = setTimeout(end, 20); else { synth.speaking = false; u.onend(); } };
+        timer = setTimeout(end, 20);
+      },
+      cancel() { clearTimeout(timer); synth.speaking = false; synth.stopped = performance.now(); },
     };
     Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true });
   });
@@ -691,6 +736,7 @@ test('reads aloud across pages and chapters, and stops when asked', async (t) =>
   await page.waitForFunction(() => window.spoken.length === 1 && document.querySelector('.marks .spoken i'));
   const first = await page.evaluate(() => window.spoken[0]);
   assert.ok(first.length > 3);
+  assert.equal(await page.evaluate(() => window.voice), 'Samantha');
   // The marked words are on the page, above the controls.
   const [mark, bar] = [await page.locator('.marks .spoken i').first().boundingBox(), await page.locator('#speaker').boundingBox()];
   assert.ok(mark.x >= 0 && mark.x < 382 && mark.y + mark.height <= bar.y + 1);

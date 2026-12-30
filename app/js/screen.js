@@ -84,6 +84,19 @@ function apply(changed) {
 const editing = () => document.activeElement?.matches('textarea, input:not([type=range])');
 const displaced = () => Boolean(Math.round(scrollX) || Math.round(scrollY) || Math.round(visual?.offsetLeft ?? 0) || Math.round(visual?.offsetTop ?? 0));
 
+// While a finger is down or something still glides, the page moves on purpose. Correcting it then makes it jump.
+let fingers = 0;
+let movedAt = -Infinity;
+const QUIET = 220;
+export const busy = () => fingers > 0 || performance.now() - movedAt < QUIET;
+
+/** Runs `work` once nothing moves any more. Calls in between count as one. */
+function whenCalm(work) {
+  let timer = null;
+  const check = () => { timer = null; if (busy()) timer = setTimeout(check, 80); else work(); };
+  return () => { if (!busy()) work(); else timer ??= setTimeout(check, 80); };
+}
+
 /** The app never scrolls as a whole. Whatever moved it (a double tap, the keyboard), move it back. */
 let settling = false;
 async function settle() {
@@ -91,8 +104,8 @@ async function settle() {
   if (editing()) { if (scrollX) scrollTo(0, scrollY); return; }
   settling = true;
   scrollTo(0, 0);
-  await frames();
-  if (displaced() && !editing()) {
+  await new Promise((resolve) => { setTimeout(resolve, 120); });
+  if (displaced() && !editing() && !busy()) {
     // iOS can hold on to the offset. A new viewport size makes it let go.
     const content = meta.content;
     meta.content = taken ? ordinary : `${ordinary}, height=${root.clientHeight}`;
@@ -106,13 +119,17 @@ async function settle() {
 /** `changed` runs when the strip comes or goes, `swipe` for a sideways swipe that starts in it. */
 export function watchScreen({ changed, swipe }) {
   document.body.append(probe);
-  const update = () => fit(changed);
+  const touches = (event) => { fingers = event.touches.length; if (event.type !== 'touchstart') movedAt = performance.now(); };
+  for (const type of ['touchstart', 'touchend', 'touchcancel']) addEventListener(type, touches, { capture: true, passive: true });
+  addEventListener('scroll', (event) => { if (event.target !== document) movedAt = performance.now(); }, { capture: true, passive: true });
+  const update = whenCalm(() => fit(changed));
+  const settleSoon = whenCalm(settle);
   addEventListener('resize', update);
-  visual?.addEventListener('resize', () => { update(); settle(); });
-  visual?.addEventListener('scroll', settle);
-  addEventListener('scroll', settle);
+  visual?.addEventListener('resize', () => { update(); settleSoon(); });
+  visual?.addEventListener('scroll', settleSoon);
+  addEventListener('scroll', settleSoon);
   document.addEventListener('focusout', () => setTimeout(settle, 50));
-  update();
+  fit(changed);
 
   let start = null;
   const lost = (event) => taken > 0 && [root, document.body, document].includes(event.target);
