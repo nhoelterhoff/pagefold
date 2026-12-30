@@ -6,6 +6,7 @@ import { renderNotes, stamp } from './notes.js';
 import { DEFAULTS, Reader } from './reader.js';
 import { busy, describeScreen, hasRail, watchScreen } from './screen.js';
 import { closeSetup, setup } from './setup.js';
+import { showPicture } from './picture.js';
 import { Speaker, canSpeak } from './speech.js';
 import { books, clearAll, files, kv, sidecars } from './store.js';
 import { Sync } from './sync.js';
@@ -241,7 +242,9 @@ function libraryMenu() {
   const item = (title, detail, onclick) => h('button', { onclick }, h('div', {}, title), detail ? h('small', {}, detail) : null);
   const { owner, repo } = sync.account ?? {};
   sheet('Settings', h('div', { class: 'list' },
-    item(settings.night ? 'Day mode' : 'Night mode', settings.night ? 'Black text on paper' : 'Light text on black', async () => { await change('night', !settings.night); libraryMenu(); }),
+    item(`Night mode: ${{ auto: 'like the iPhone', true: 'on', false: 'off' }[settings.night]}`, 'Light text on black. Like the iPhone means it follows Light and Dark in iOS.', async () => {
+      await change('night', { auto: true, true: false, false: 'auto' }[settings.night]); libraryMenu();
+    }),
     item(`Warm light: ${{ off: 'off', evening: 'in the evening', always: 'always' }[settings.warm]}`, 'Takes out blue light. In the evening means from 20:00 to 7:00.', async () => {
       await change('warm', { off: 'evening', evening: 'always', always: 'off' }[settings.warm]); libraryMenu();
     }),
@@ -549,8 +552,11 @@ async function change(key, value) {
   }
 }
 
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+const nightNow = () => (settings.night === 'auto' ? systemDark.matches : settings.night);
+
 function applySettings() {
-  document.documentElement.classList.toggle('night', settings.night);
+  document.documentElement.classList.toggle('night', nightNow());
   showWarmth();
   view.classList.toggle('no-footer', !settings.footer);
 }
@@ -569,9 +575,9 @@ function showWarmth() {
   $('#warm').hidden = !on && settings.bright === 100;
   $('#warm').style.background = `rgb(${light})`;
   // What iOS paints around the page is not under the filter, so it gets the finished colour.
-  const paper = `#${(settings.night ? [0, 0, 0] : [246, 245, 241]).map((c, i) => Math.round((c * light[i]) / 255).toString(16).padStart(2, '0')).join('')}`;
+  const paper = `#${(nightNow() ? [0, 0, 0] : [246, 245, 241]).map((c, i) => Math.round((c * light[i]) / 255).toString(16).padStart(2, '0')).join('')}`;
   document.documentElement.style.background = paper;
-  try { localStorage.setItem('look', JSON.stringify({ night: settings.night, paper })); } catch { /* only the next start screen needs it */ }
+  try { localStorage.setItem('look', JSON.stringify({ night: settings.night, was: nightNow(), paper })); } catch { /* only the next start screen needs it */ }
   $('meta[name=theme-color]').content = paper;
 }
 
@@ -589,7 +595,7 @@ const TABS = {
     choice('Hyphenation', 'hyphens', [[true, 'On'], [false, 'Off']]),
   ],
   Display: () => [
-    choice('Night mode', 'night', [[true, 'On'], [false, 'Off']]),
+    choice('Night mode', 'night', [['auto', 'Auto'], [true, 'On'], [false, 'Off']]),
     stepper('Brightness', 'bright', 20, 100, 10),
     choice('Warm light', 'warm', [['off', 'Off'], ['evening', 'Evening'], ['always', 'Always']]),
     settings.warm !== 'off' && choice('Warmth', 'warmth', [[1, 'Low'], [2, 'Medium'], [3, 'High']]),
@@ -876,6 +882,8 @@ function gestures(surface) {
     surface.setPointerCapture(event.pointerId);
     start = { x: event.clientX, y: event.clientY, target: event.target, time: event.timeStamp };
     holdTimer = setTimeout(() => {
+      const picture = start?.target.closest?.('.flow img, .flow svg');
+      if (picture && picture.getBoundingClientRect().width >= 60) { stop(); start = null; showPicture(layer, picture, closeLayer); return; }
       if (start && reader.startSelection(start.x, start.y)) start.selecting = true;
     }, 380);
   });
@@ -970,6 +978,7 @@ async function start() {
   });
   window.addEventListener('online', () => { if (sync.account) sync.refresh(); });
   setInterval(showWarmth, 60_000);
+  systemDark.addEventListener('change', applySettings);
   watchScreen({
     changed: () => { if (current && reader.section >= 0 && reader.geometry) renderStatus(reader.location()); else if (!$('#library').hidden) libraryRail(); },
     swipe: (direction) => { if (current && !layer.childElementCount) turn(direction); },
@@ -986,7 +995,7 @@ async function start() {
 
 /** iOS wakes the app where it was left, so everything a launch checks is checked here too. */
 async function comeBack() {
-  showWarmth();
+  applySettings();
   speaker?.wake();
   keepAwake();
   registration?.update().catch(() => {});

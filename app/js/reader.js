@@ -12,7 +12,7 @@ const FONTS = {
 
 export const DEFAULTS = {
   font: 'serif', size: 19, line: 1.45, margin: 24, align: 'auto', hyphens: true, columns: 'auto',
-  night: false, warm: 'off', warmth: 2, bright: 100, gray: true, animate: false, footer: true, metric: 'chapter', rate: 1,
+  night: 'auto', warm: 'off', warmth: 2, bright: 100, gray: true, animate: false, footer: true, metric: 'chapter', rate: 1,
 };
 
 const CHARACTER = 0.47; // average width of a character, as a share of the text size
