@@ -49,7 +49,7 @@ function groundOf(img) {
       if (low > 235) { white++; if (x === 0 || y === 0 || x === size - 1 || y === size - 1) edge++; }
       if (high - low > 30) colored++;
     }
-    const paper = edge > (size - 1) * 4 * 0.85;
+    const paper = edge > (size - 1) * 4 * 0.7;
     return { paper, ink: paper && white > total * 0.5 && colored < total * 0.02 };
   } catch { return {}; }
 }
@@ -361,7 +361,7 @@ export class Reader extends EventTarget {
       section: this.section, page: number, pages: sum(this.weights.length), exact: this.weights.every((_, i) => this.counts[i]),
       cols: this.geometry.cols, progress: Math.min(1, progress), atEnd, atStart: this.section === 0 && this.page === 0,
       left: this.counts[this.section] - this.page * this.geometry.cols - this.geometry.cols, chapter: this.chapter(),
-      unread: this.chars - this.charsAt(this.firstOn(this.page)), shown: end * this.chars - this.charsAt(this.firstOn(this.page)),
+      unread: this.chars - this.charsAt(this.firstOn(this.page)), after: this.texts.slice(this.section + 1).reduce((sum, t) => sum + t.length, 0), shown: end * this.chars - this.charsAt(this.firstOn(this.page)),
     };
   }
 
