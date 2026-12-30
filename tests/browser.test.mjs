@@ -133,6 +133,7 @@ const firstWords = (page) => page.evaluate(() => {
 
 async function highlight(page, action, watch = async () => {}) {
   const find = () => page.evaluate(() => {
+    if (document.querySelector('.flow').style.visibility) return null; // still loading
     const clip = document.querySelector('.clip').getBoundingClientRect();
     const p = [...document.querySelectorAll('.flow p')].find((e) => {
       const r = e.getBoundingClientRect();
@@ -654,6 +655,8 @@ test('the gutter lies on the fold and lines stay readable', async (t) => {
   await connect(page);
   await synced(page);
   await open(page);
+  await page.keyboard.press('ArrowRight'); // past the cover
+  await page.waitForSelector('.flow:not(.plate)');
   const clip = () => page.locator('.clip').boundingBox();
   const wide = await clip();
   assert.ok(Math.abs(wide.x + wide.width / 2 - 951 / 2) <= 1.5, JSON.stringify(wide));
@@ -663,6 +666,65 @@ test('the gutter lies on the fold and lines stay readable', async (t) => {
   await page.waitForSelector('.surface:not(.two)');
   await page.waitForSelector('.flow.justify');
   assert.ok((await clip()).width > 600);
+});
+
+test('a cover fills the screen, centred, on the color of the paper', async (t) => {
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await open(page);
+  const look = () => page.evaluate(() => {
+    const image = document.querySelector('.flow img');
+    const [box, clip] = [image.getBoundingClientRect(), document.querySelector('.clip').getBoundingClientRect()];
+    const scale = Math.min(box.width / image.naturalWidth, box.height / image.naturalHeight);
+    return {
+      classes: document.querySelector('.flow').className, blend: getComputedStyle(image).mixBlendMode,
+      fits: box.left >= clip.left - 1 && box.right <= clip.right + 1 && box.top >= clip.top - 1 && box.bottom <= clip.bottom + 1,
+      filled: Math.max(image.naturalWidth * scale / clip.width, image.naturalHeight * scale / clip.height),
+      off: Math.abs((box.left + box.right) / 2 - (clip.left + clip.right) / 2) + Math.abs((box.top + box.bottom) / 2 - (clip.top + clip.bottom) / 2),
+    };
+  });
+  for (const size of [null, { width: 951, height: 669 }, { width: 669, height: 951 }]) {
+    if (size) { await page.setViewportSize(size); await page.waitForTimeout(500); }
+    const { classes, blend, fits, filled, off } = await look();
+    assert.match(classes, /plate/);
+    assert.equal(blend, 'multiply');
+    assert.ok(fits && filled > 0.98 && off < 2, JSON.stringify({ fits, filled, off }));
+  }
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => !document.querySelector('.flow').classList.contains('plate'));
+});
+
+test('a book keeps its own look: no app styles, no overlap, white pictures on paper', async (t) => {
+  const page = await phone(mockGitHub({}), t);
+  const seen = await page.evaluate(async () => {
+    const { Epub } = await import('./js/epub.js');
+    const { Reader, DEFAULTS } = await import('./js/reader.js');
+    const picture = (ground, mark) => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 600, height: 200 });
+      const context = canvas.getContext('2d');
+      for (const [color, ...box] of [[ground, 0, 0, 600, 200], [mark, 100, 80, 300, 40]]) { context.fillStyle = color; context.fillRect(...box); }
+      return canvas.toDataURL();
+    };
+    const doc = new DOMParser().parseFromString(`<html xmlns="http://www.w3.org/1999/xhtml"><body>
+      <p class="label">WHERE THIS PART SITS</p><p><img id="chart" src="${picture('#fff', '#000')}"/></p>
+      <p class="note"><strong>API:</strong> an agreed way.</p><p class="meta quote row box">Text</p>
+      <p><img id="photo" src="${picture('#345', '#a86')}"/></p><p>Beside <img id="inline" src="${picture('#fff', '#000')}"/></p></body></html>`, 'application/xhtml+xml');
+    const epub = Object.assign(new Epub(), { urls: new Map(), css: new Map(), zip: { has: () => false } });
+    const { rules } = await epub.styles('.label { font-size: .72em; margin: 1em 0 -1.6em 0 } .note { border-left: 2px solid; padding-left: .7em }', 'a.css');
+    document.querySelector('#setup').hidden = true;
+    document.querySelector('#reader').hidden = false;
+    const reader = new Reader(document.querySelector('.surface'), { ...DEFAULTS });
+    await reader.open({ sections: [{}], language: 'en', plainText: async () => 'text', section: async () => ({ html: doc.documentElement, rules, globals: '' }), close() {} });
+    await reader.show(0);
+    const $ = (selector) => document.querySelector(`.flow ${selector}`);
+    const note = getComputedStyle($('.note'));
+    const other = getComputedStyle($('.meta'));
+    return {
+      gap: $('#chart').getBoundingClientRect().top >= $('.label').getBoundingClientRect().bottom,
+      note: [note.display, note.borderTopWidth, note.borderRadius], other: [other.display, other.position, other.borderTopWidth],
+      pictures: ['chart', 'photo', 'inline'].map((id) => $(`#${id}`).className),
+    };
+  });
+  assert.deepEqual(seen, { gap: true, note: ['block', '0px', '0px'], other: ['block', 'static', '0px'], pictures: ['on-paper ink', '', ''] });
 });
 
 test('the library stays put while it is scrolled and synced', async (t) => {

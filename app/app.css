@@ -47,7 +47,7 @@ button { background: none; border: 0; padding: 0; border-radius: 0; cursor: poin
 .flow.font :not(pre, code, kbd, samp, pre *, code *, svg *) { font-family: var(--font) !important; }
 .flow :is(p, li, dd, blockquote, div, body) { line-height: var(--line) !important; }
 .flow * { max-width: 100%; color: inherit !important; background-color: transparent !important; border-color: currentColor !important; }
-.flow.justify :is(p, li, dd) { text-align: justify !important; }
+.flow.justify :is(p, dd) { text-align: justify !important; } /* not list items: they are short, and would only get gaps */
 .flow.justify :is(blockquote, th, td, .kicker, .dateline, .meta, .badges) p, .flow.justify :is(.kicker, .dateline, .meta, .badges, .byline) { text-align: inherit; }
 .flow.hyphens { -webkit-hyphens: auto; hyphens: auto; hyphenate-limit-chars: 6 3 3; -webkit-hyphenate-limit-before: 3; -webkit-hyphenate-limit-after: 3; }
 .flow :is(p, li, dd, blockquote) { text-wrap: pretty; }
@@ -64,6 +64,21 @@ button { background: none; border: 0; padding: 0; border-radius: 0; cursor: poin
 .flow table { font-size: .85em; }
 .flow a { text-underline-offset: .15em; }
 .flow :is(input, button, select, textarea) { pointer-events: none; }
+/* White around a drawing takes the color of the paper. Its block is the backing to blend with. */
+.flow .backing { background-color: var(--paper) !important; isolation: isolate; }
+.flow img.on-paper { mix-blend-mode: multiply; }
+.night .flow img.on-paper { mix-blend-mode: normal; }
+.night .flow img.on-paper.ink { filter: invert(1); mix-blend-mode: screen; }
+/* A page that is only a picture, such as a cover. */
+.flow.plate { columns: auto; display: grid; }
+.flow.plate:has(.on-paper) { background: var(--paper); }
+.flow.plate :not(img, svg, svg *, head, head *) { display: contents !important; }
+.flow.plate > * :is(img, svg):not(svg *) { display: block !important; position: static !important; width: 100% !important; height: var(--height) !important; max-width: none !important;
+  max-height: none !important; margin: 0 !important; padding: 0 !important; border: 0 !important; object-fit: contain; }
+@media (prefers-reduced-motion: reduce) { .flow { transition: none !important; } }
+
+/* The app's own parts. The limit keeps them out of the book, which may use the same class names. */
+@scope (:root) to (.flow) {
 .marks { position: absolute; top: 0; left: 0; }
 .marks i { position: absolute; }
 .marks .highlight i { background: var(--mark); }
@@ -165,9 +180,10 @@ textarea { min-height: 120px; margin-bottom: 12px; resize: vertical; }
 .empty p { margin: 0 auto; max-width: 34ch; }
 .card { text-align: left; min-width: 0; align-self: start; }
 /* Three lines on the right and below look like the edge of the pages. */
-.card .cover { display: grid; place-items: center; position: relative; aspect-ratio: 3 / 4; border: 1.5px solid var(--line); border-radius: 2px 4px 4px 2px; background: var(--paper);
+.card .cover { isolation: isolate; display: grid; place-items: center; position: relative; aspect-ratio: 3 / 4; border: 1.5px solid var(--line); border-radius: 2px 4px 4px 2px; background: var(--paper);
   box-shadow: 2px 2px 0 -.5px var(--paper), 2px 2px 0 .5px var(--soft), 4px 4px 0 -.5px var(--paper), 4px 4px 0 .5px var(--soft); }
 .card img { width: 100%; height: 100%; min-height: 0; object-fit: contain; filter: grayscale(1); border-radius: inherit; }
+:scope:not(.night) .card img { mix-blend-mode: multiply; } /* white covers take the color of the paper */
 .card .plain { position: absolute; inset: 7px; border: 1px solid var(--line); padding: 14px 10px; display: flex; flex-direction: column; justify-content: space-between; text-align: center;
   font: 15px/1.25 "Noto Serif", serif; overflow: hidden; overflow-wrap: anywhere; }
 .card .plain i { font-size: 12px; }
@@ -185,11 +201,11 @@ textarea { min-height: 120px; margin-bottom: 12px; resize: vertical; }
 
 /* ---- iPhone Duo: the strip below the clock ---- */
 #rail { display: none; position: absolute; top: calc(var(--top) + 172px); right: 0; bottom: max(var(--bottom), 14px); width: var(--right); flex-direction: column; align-items: center; touch-action: none; }
-.rail #rail { display: flex; }
-.taken body.app { touch-action: pan-y; }
-.rail :is(.status, .ribbon, .zone.corner), .rail #library header:not(.problem), .rail #library header .bar-row { display: none; }
-.rail #library header.problem { padding-top: 14px; }
-.rail .surface, .rail .no-footer .surface { padding-top: calc(var(--top) + 18px); padding-bottom: max(var(--bottom), 16px); }
+:scope.rail #rail { display: flex; }
+:scope.taken body.app { touch-action: pan-y; }
+:scope.rail :is(.status, .ribbon, .zone.corner), :scope.rail #library header:not(.problem), :scope.rail #library header .bar-row { display: none; }
+:scope.rail #library header.problem { padding-top: 14px; }
+:scope.rail .surface, :scope.rail .no-footer .surface { padding-top: calc(var(--top) + 18px); padding-bottom: max(var(--bottom), 16px); }
 #rail .place { width: 68px; min-height: 60px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border-radius: 12px; }
 #rail .place + .place { margin-top: 6px; }
 #rail small { font-size: 11px; line-height: 1.3; white-space: nowrap; }
@@ -204,11 +220,11 @@ textarea { min-height: 120px; margin-bottom: 12px; resize: vertical; }
 #rail .chapter { min-width: 14px; writing-mode: vertical-rl; font-size: 11px; line-height: 14px; max-height: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
 #rail strong { font-size: 15px; }
 @media (max-width: 600px) {
-  .rail .shelf { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 14px; padding: 18px 8px calc(var(--bottom) + 24px) 16px; }
-  .rail .card:not(.resume) strong { font-size: 13px; }
-  .rail .card:not(.resume) small { font-size: 12px; }
-  .rail .card:not(.resume) .plain { inset: 5px; padding: 9px 5px; font-size: 12.5px; }
-  .rail .card.resume { padding-bottom: 18px; }
+  :scope.rail .shelf { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 14px; padding: 18px 8px calc(var(--bottom) + 24px) 16px; }
+  :scope.rail .card:not(.resume) strong { font-size: 13px; }
+  :scope.rail .card:not(.resume) small { font-size: 12px; }
+  :scope.rail .card:not(.resume) .plain { inset: 5px; padding: 9px 5px; font-size: 12.5px; }
+  :scope.rail .card.resume { padding-bottom: 18px; }
 }
 
 /* ---- reading aloud ---- */
@@ -294,4 +310,4 @@ textarea { min-height: 120px; margin-bottom: 12px; resize: vertical; }
   .shelf .resume .cover { flex-basis: 44%; }
   .resume strong { font-size: 24px; }
 }
-@media (prefers-reduced-motion: reduce) { .flow { transition: none !important; } }
+}
