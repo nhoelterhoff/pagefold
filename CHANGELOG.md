@@ -2,6 +2,18 @@
 
 What is new for readers. Fixes go live as soon as they are ready, so the app can already contain what is listed under "Unreleased". Settings shows the version and the date of the app on your phone.
 
-## Unreleased
+## 0.0.1
 
-The first release will be listed here.
+The first release: a reader for iPhone that looks and behaves like KOReader, and shares books, reading position and notes with your e-reader through GitHub.
+
+- **Start in a few minutes.** Create a private library with two guides and a sample newspaper in it, connect the one your e-reader already uses, or look around without an account.
+- **Carry on where you stopped.** Pagefold opens a book at the newest position from your e-reader or phone. Sharing the position in both directions needs version 0.5.0 or later of the KOReader plugin.
+- **Highlight in one motion.** Hold a word, drag, and let go to highlight, add a note, copy or search. Your notes go to your library on GitHub. Highlights made here do not appear on the e-reader yet.
+- **Made for the iPhone Duo.** One page on the outer display, two on the inner one, with buttons and progress in the strip beside the clock.
+- **Easy on the eyes in the evening.** Night mode follows the iPhone if you like, and warm light takes out most of the blue.
+- **Read aloud** with the phone's own voice, from the page you are on.
+- **See the time left** in the chapter, the book and the library, at your own pace.
+- **Read offline.** Changes wait on the phone until there is a connection.
+- **Ready for AI agents.** A new library contains instructions for agents that add a daily newspaper or work through your notes.
+
+To get it, open https://nhoelterhoff.github.io/pagefold/ in Safari and add it to the Home Screen. If you already have it, it updates itself.
