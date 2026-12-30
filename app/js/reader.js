@@ -230,9 +230,8 @@ export class Reader extends EventTarget {
     this.applyLayout();
     this.useCounts();
     const images = [...this.flow.querySelectorAll('img')];
-    void this.flow.offsetWidth; // fonts are only asked for once text is laid out, and `ready` waits for nothing before that
     await Promise.race([
-      Promise.all([document.fonts.ready, ...images.map((i) => (i.src ? i.decode().catch(() => {}) : null))]),
+      Promise.all([this.fontsIn(), ...images.map((i) => (i.src ? i.decode().catch(() => {}) : null))]),
       new Promise((resolve) => { setTimeout(resolve, 4000); }),
     ]);
     if (token !== this.token) return false;
@@ -242,6 +241,17 @@ export class Reader extends EventTarget {
     this.watchFonts([150, 300, 600, 1500, 3000]);
     if (index + 1 < this.book.sections.length) this.prepare(index + 1).catch(() => {});
     return true;
+  }
+
+  /** Fonts are only asked for once text is laid out, and one that arrives can show that another is needed. */
+  async fontsIn() {
+    for (let i = 0; i < 6; i++) {
+      void this.flow.offsetWidth;
+      await new Promise((resolve) => { setTimeout(resolve); });
+      const coming = [...document.fonts].filter((f) => f.status === 'loading');
+      if (!coming.length) return;
+      await Promise.allSettled(coming.map((f) => f.loaded));
+    }
   }
 
   /** A font that comes later than the page moves its text, so the page is measured again. Safari sends no event for it. */
@@ -437,6 +447,7 @@ export class Reader extends EventTarget {
       box.append(document.importNode(html, true));
       this.clip.append(style, box);
       await Promise.all([...box.querySelectorAll('img')].map((img) => (img.src ? img.decode().catch(() => {}) : null)));
+      await this.fontsIn();
       if (run === this.counting && this.book && !this.counts[i]) {
         const { page, gap } = this.geometry;
         this.counts[i] = Math.max(1, Math.round((box.scrollWidth + gap) / (page + gap)));

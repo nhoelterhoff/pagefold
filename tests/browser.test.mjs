@@ -135,7 +135,7 @@ async function highlight(page, action, watch = async () => {}) {
   const find = () => page.evaluate(() => {
     if (document.querySelector('.flow').style.visibility) return null; // still loading
     const clip = document.querySelector('.clip').getBoundingClientRect();
-    const p = [...document.querySelectorAll('.flow p')].find((e) => {
+    const p = [...document.querySelectorAll('.flow:not(.measuring) p')].find((e) => { // not the hidden copy that pages are counted with
       const r = e.getBoundingClientRect();
       return e.textContent.length > 120 && r.left >= clip.left - 1 && r.right <= clip.right + 1 && r.top > 100 && r.top < 450;
     });
