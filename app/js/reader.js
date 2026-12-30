@@ -12,7 +12,7 @@ const FONTS = {
 
 export const DEFAULTS = {
   font: 'serif', size: 19, line: 1.45, margin: 24, align: 'auto', hyphens: true, columns: 'auto',
-  night: false, warm: 'off', warmth: 2, bright: 100, gray: true, animate: false, footer: true, rate: 1,
+  night: false, warm: 'off', warmth: 2, bright: 100, gray: true, animate: false, footer: true, metric: 'chapter', rate: 1,
 };
 
 const CHARACTER = 0.47; // average width of a character, as a share of the text size
@@ -60,6 +60,8 @@ export class Reader extends EventTarget {
     this.root = root;
     this.settings = settings;
     this.clip = root.querySelector('.clip');
+    // A font that comes later than the page moves its text, so the page is measured again.
+    this.refit = () => { if (this.section >= 0 && !this.flow.style.visibility) this.restyle(); };
     this.marks = document.createElement('div');
     this.marks.className = 'marks';
     this.marks.setAttribute('aria-hidden', 'true');
@@ -92,11 +94,13 @@ export class Reader extends EventTarget {
     this.counts = [];
     this.cache = new Map();
     this.resizer.observe(this.root);
+    document.fonts.addEventListener('loadingdone', this.refit);
   }
 
   close() {
     this.token++;
     this.resizer.disconnect();
+    document.fonts.removeEventListener('loadingdone', this.refit);
     clearTimeout(this.resizeTimer);
     this.flow.replaceChildren();
     this.sheet.textContent = '';
@@ -228,6 +232,7 @@ export class Reader extends EventTarget {
     this.applyLayout();
     this.useCounts();
     const images = [...this.flow.querySelectorAll('img')];
+    void this.flow.offsetWidth; // fonts are only asked for once text is laid out, and `ready` waits for nothing before that
     await Promise.race([
       Promise.all([document.fonts.ready, ...images.map((i) => (i.src ? i.decode().catch(() => {}) : null))]),
       new Promise((resolve) => { setTimeout(resolve, 4000); }),
