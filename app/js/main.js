@@ -3,7 +3,7 @@ import { GitHub } from './github.js';
 import { randomId } from './hash.js';
 import { renderNotes, stamp } from './notes.js';
 import { DEFAULTS, Reader } from './reader.js';
-import { describeScreen, hasRail, watchScreen } from './screen.js';
+import { busy, describeScreen, hasRail, watchScreen } from './screen.js';
 import { closeSetup, setup } from './setup.js';
 import { Speaker, canSpeak } from './speech.js';
 import { books, clearAll, files, kv } from './store.js';
@@ -104,6 +104,7 @@ function coverUrl(sha, cover) {
 }
 
 let libraryRun = 0;
+const cards = new Map(); // what is on the shelf, to keep whatever did not change
 async function showLibrary() {
   const run = ++libraryRun;
   const items = [];
@@ -124,14 +125,28 @@ async function showLibrary() {
   const shelf = $('.shelf');
   if (shelf?.dataset.drawn === drawn) $('#library header').replaceWith(header);
   else {
-    const scroll = shelf?.scrollTop ?? 0;
     const reading = folder === 'epubs' ? items.filter((i) => i.ready && i.progress > 0 && i.progress < 0.995).sort((a, b) => b.time - a.time)[0] : null;
-    $('#library').replaceChildren(header, h('div', { class: 'shelf', 'data-drawn': drawn },
-      reading && resumeCard(reading), items.filter((i) => i !== reading).map(card), !items.length && emptyShelf()));
-    $('.shelf').scrollTop = scroll;
+    const others = items.filter((i) => i !== reading);
+    const nodes = [reading && keep(reading, resumeCard), ...others.map((i) => keep(i, card)), !items.length && emptyShelf()].filter(Boolean);
+    if (shelf?.dataset.folder === folder) {
+      // In place: a new shelf would stop a scroll under the finger and load every cover again.
+      $('#library header').replaceWith(header);
+      nodes.forEach((node, i) => { if (shelf.children[i] !== node) shelf.insertBefore(node, shelf.children[i] ?? null); });
+      while (shelf.children.length > nodes.length) shelf.lastChild.remove();
+    } else $('#library').replaceChildren(header, h('div', { class: 'shelf', 'data-folder': folder }, nodes));
+    $('.shelf').dataset.drawn = drawn;
+    $('.shelf').style.setProperty('--rows', Math.max(1, Math.ceil(others.length / 2)));
   }
   $('#library').hidden = !$('#setup').hidden;
   if (!$('#library').hidden) libraryRail();
+}
+
+/** The card that is already there, if it would look the same. */
+function keep(item, make) {
+  const key = `${make.name} ${item.book.sha}`;
+  const looks = JSON.stringify(item);
+  if (cards.get(key)?.looks !== looks) cards.set(key, { looks, node: make(item) });
+  return cards.get(key).node;
 }
 
 const syncedAt = () => {
@@ -659,7 +674,7 @@ function readAloud() {
   speaker?.close();
   view.classList.add('speaking'); // makes room for the controls first, which can move the page
   reader.relayout();
-  speaker = new Speaker(reader, { changed: showSpeaker, spoke: () => { moved = true; keepAwake(); }, rate: settings.rate });
+  speaker = new Speaker(reader, { changed: showSpeaker, silent: () => toast('iOS did not start the voice. Turn the volume up, then tap Play again.'), spoke: () => { moved = true; keepAwake(); }, rate: settings.rate });
   speaker.play();
 }
 
@@ -814,7 +829,11 @@ async function start() {
   let redraw;
   sync.addEventListener('change', () => {
     clearTimeout(redraw);
-    redraw = setTimeout(() => { if (!current && sync.account && $('#setup').hidden) showLibrary(); }, 80);
+    const draw = () => {
+      if (current || !sync.account || !$('#setup').hidden) return;
+      if (busy()) redraw = setTimeout(draw, 120); else showLibrary();
+    };
+    redraw = setTimeout(draw, 80);
   });
   document.addEventListener('visibilitychange', () => {
     if (!sync.account) return;
