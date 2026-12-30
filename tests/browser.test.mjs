@@ -506,11 +506,12 @@ const SEEDED = ['epubs/README.md', 'epubs/Reading in Pagefold.epub', 'epubs/Your
 
 test('a new library can be made on GitHub when Pagefold may not', async (t) => {
   const github = mockGitHub({});
-  Object.assign(github, { repos: ['me/work'], allowed: true, empty: true });
+  Object.assign(github, { repos: ['me/work'], allowed: true, empty: true, accepted: true });
   const page = await visit(github, t, { standalone: true });
   await page.click('text="Create a new library"');
   await page.click('text="Create my library"');
   await page.waitForSelector('text="Set it up on GitHub"'); // GitHub refused
+  await page.waitForSelector('text=/Resource not accessible by integration \\(403\\)/');
   assert.equal(github.asked.length, 1);
   const form = new URL(await page.getAttribute('text="Create on GitHub"', 'href'));
   assert.equal(form.origin + form.pathname, 'https://github.com/new');
@@ -580,6 +581,28 @@ test('creates a private library with the guides in it, and what was marked in th
   await page.click('[aria-label="Sync now"]');
   await page.waitForFunction(() => document.querySelectorAll('.shelf .card').length === 2);
   assert.ok(!github.files.has(SEEDED[3]));
+});
+
+test('says which permission is missing when GitHub refuses to create', async (t) => {
+  const github = mockGitHub({});
+  Object.assign(github, { repos: ['me/work'], allowed: true });
+  const page = await visit(github, t, { standalone: true });
+  await page.click('text="Create a new library"');
+  await page.click('text="Create my library"');
+  await page.waitForSelector('text="One permission is missing"');
+  assert.equal(await page.getAttribute('text="Open the app’s settings"', 'href'), 'https://github.com/settings/installations/1');
+  Object.assign(github, { creates: true, accepted: true });
+  await page.click('text="Try again"');
+  await page.click('text="Create my library"');
+  await synced(page);
+  assert.equal(await page.locator('.card').count(), 3);
+  // Without any installation the reason is another one.
+  const other = mockGitHub({});
+  Object.assign(other, { repos: [], allowed: true });
+  const second = await visit(other, t, { standalone: true });
+  await second.click('text="Create a new library"');
+  await second.click('text="Create my library"');
+  await second.waitForSelector('text=/not installed in your account yet/');
 });
 
 test('connecting adds nothing, and warns when the repository is public', async (t) => {
