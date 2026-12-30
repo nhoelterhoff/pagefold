@@ -17,6 +17,7 @@ export const DEFAULTS = {
 
 const CHARACTER = 0.47; // average width of a character, as a share of the text size
 
+const loadedFonts = () => [...document.fonts].filter((f) => f.status === 'loaded').length;
 const isBlank = (s) => /^\s*$/.test(s);
 const span = (node, from, to) => { const r = document.createRange(); r.setStart(node, from); r.setEnd(node, to); return r; };
 
@@ -60,8 +61,6 @@ export class Reader extends EventTarget {
     this.root = root;
     this.settings = settings;
     this.clip = root.querySelector('.clip');
-    // A font that comes later than the page moves its text, so the page is measured again.
-    this.refit = () => { if (this.section >= 0 && !this.flow.style.visibility) this.restyle(); };
     this.marks = document.createElement('div');
     this.marks.className = 'marks';
     this.marks.setAttribute('aria-hidden', 'true');
@@ -94,13 +93,12 @@ export class Reader extends EventTarget {
     this.counts = [];
     this.cache = new Map();
     this.resizer.observe(this.root);
-    document.fonts.addEventListener('loadingdone', this.refit);
   }
 
   close() {
     this.token++;
     this.resizer.disconnect();
-    document.fonts.removeEventListener('loadingdone', this.refit);
+    clearTimeout(this.fontTimer);
     clearTimeout(this.resizeTimer);
     this.flow.replaceChildren();
     this.sheet.textContent = '';
@@ -241,12 +239,24 @@ export class Reader extends EventTarget {
     this.blend(images);
     this.layout();
     this.flow.style.visibility = '';
+    this.watchFonts([150, 300, 600, 1500, 3000]);
     if (index + 1 < this.book.sections.length) this.prepare(index + 1).catch(() => {});
     return true;
   }
 
+  /** A font that comes later than the page moves its text, so the page is measured again. Safari sends no event for it. */
+  watchFonts([wait, ...rest]) {
+    clearTimeout(this.fontTimer);
+    this.fontTimer = setTimeout(() => {
+      if (!this.book) return;
+      if (loadedFonts() !== this.fonts && !this.flow.style.visibility) this.restyle();
+      if (rest.length) this.watchFonts(rest);
+    }, wait);
+  }
+
   /** Lists what is on the pages, in reading order. */
   layout() {
+    this.fonts = loadedFonts();
     this.page = this.page ?? 0;
     this.origin = this.flow.getBoundingClientRect().left;
     this.leaves = [];

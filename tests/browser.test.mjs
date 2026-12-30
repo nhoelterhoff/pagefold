@@ -779,7 +779,7 @@ test('pages are measured again when a font arrives late', async (t) => {
     document.fonts.add(new FontFace('Late', 'url(fonts/noto-sans-latin-400-normal.woff2)'));
     void document.querySelector('.flow').offsetWidth;
     await document.fonts.ready;
-    await new Promise((resolve) => { setTimeout(resolve, 400); });
+    await new Promise((resolve) => { setTimeout(resolve, 1500); });
     const after = reader.pages;
     await reader.restyle();
     return { before, after, right: reader.pages };
