@@ -1,7 +1,10 @@
-// The books that come with the app. They are read like any other, but nothing about them ever goes to GitHub.
+// The books that come with the app. Read without GitHub, everything about them stays on the phone.
+// A library that Pagefold creates gets them as files, and from then on they are books like any other.
 export const GUIDES = [
   { sha: 'guide-reading', name: 'Reading in Pagefold.epub', file: 'guides/reading.epub', folder: 'guides' },
   { sha: 'guide-library', name: 'Your Library on GitHub.epub', file: 'guides/library.epub', folder: 'guides' },
+  // From githubsync.koplugin, docs/samples: a newspaper made with its converter.
+  { sha: 'guide-sample', name: 'The Daily Edition - Sample.epub', file: 'guides/sample.epub', folder: 'guides' },
 ];
 
 /** Other books go by the SHA of their file, which never looks like this. */

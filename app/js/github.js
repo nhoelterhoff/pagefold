@@ -7,9 +7,10 @@ export class GitHubError extends Error {
 
 const encodePath = (path) => path.split('/').map(encodeURIComponent).join('/');
 
-export function toBase64(textValue) {
+/** Text or bytes. */
+export function toBase64(value) {
   let binary = '';
-  for (const byte of new TextEncoder().encode(textValue)) binary += String.fromCharCode(byte);
+  for (const byte of typeof value === 'string' ? new TextEncoder().encode(value) : value) binary += String.fromCharCode(byte);
   return btoa(binary);
 }
 

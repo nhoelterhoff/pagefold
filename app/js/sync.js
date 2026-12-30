@@ -40,8 +40,8 @@ const guideData = new Map();
 
 export class Sync extends EventTarget {
   async load() {
-    const [account, device, remote, lastSync, guest] = await Promise.all(['account', 'device', 'remote', 'lastSync', 'guest'].map((key) => kv.get(key)));
-    Object.assign(this, { account, device, remote: remote ?? [], lastSync: lastSync ?? null, guest: !account && Boolean(guest) });
+    const [account, device, remote, lastSync, guest, seed] = await Promise.all(['account', 'device', 'remote', 'lastSync', 'guest', 'seed'].map((key) => kv.get(key)));
+    Object.assign(this, { account, device, remote: remote ?? [], lastSync: lastSync ?? null, guest: !account && Boolean(guest), seed: seed ?? [] });
     if (!device) await kv.set('device', this.device = randomId());
     if (this.account) this.useAccount();
     this.index();
@@ -72,12 +72,48 @@ export class Sync extends EventTarget {
     }
   }
 
+  /** Marks a library that was just created. The next sync puts the guides in, and goes on later if it is interrupted. */
+  async startLibrary() { await kv.set('seed', this.seed = GUIDES.map((g) => g.sha)); }
+
+  /** Adds each guide once. Whoever deletes or archives one later does not get it back. */
+  async addGuides() {
+    for (const id of [...this.seed]) {
+      const { name } = guide(id) ?? {};
+      if (name) {
+        const data = new Uint8Array(await this.stored(id));
+        for (let attempt = 0; ; attempt++) {
+          try { await this.github.write(`epubs/${name}`, data, `Add ${name}`); break; } catch (error) {
+            if (error.status === 422) break; // it is there already
+            if (error.status !== 409 || attempt > 1) throw error; // GitHub is still busy with the last one
+            await new Promise((resolve) => { setTimeout(resolve, 1000); });
+          }
+        }
+        await this.adoptGuide(id, name, await gitBlobSha(data));
+      }
+      await kv.set('seed', this.seed = this.seed.filter((s) => s !== id));
+    }
+  }
+
+  /** What someone marked in a guide before the library was there goes along with it. */
+  async adoptGuide(id, name, sha) {
+    const { edition, ...read } = await books.get(id) ?? {};
+    if (!read.sha) return;
+    await this.update(sha, () => ({
+      ...read, sha, rel: name, position: read.position && { ...read.position, contentSHA: sha },
+      progressDirty: Boolean(read.position), notesDirty: read.annotations.length > 0,
+    }));
+    await books.delete(id);
+  }
+
   /** Reading without GitHub: the guides are the library. */
   async startAsGuest() { await kv.set('guest', this.guest = true); }
 
   library(folder = 'epubs') {
     if (!this.account) return folder === 'epubs' ? GUIDES : [];
-    return [...this.bySha.values()].filter((b) => b.folder === folder).sort((a, b) => b.name.localeCompare(a.name));
+    const found = [...this.bySha.values()].filter((b) => b.folder === folder);
+    const place = (b) => GUIDES.findIndex((g) => g.name === b.name);
+    // Newspapers have the date in their name, so the newest is first. A new library starts with the first guide.
+    return found.sort(found.every((b) => place(b) >= 0) ? (a, b) => place(a) - place(b) : (a, b) => b.name.localeCompare(a.name));
   }
 
   changed() { this.dispatchEvent(new Event('change')); }
@@ -93,6 +129,7 @@ export class Sync extends EventTarget {
   async pass() {
     this.error = null;
     try {
+      await this.addGuides();
       const tree = await this.github.tree();
       this.remote = tree.filter((f) => /^(epubs|archive)\/.*\.epub$/i.test(f.path) || /^(metadata|notes)\//.test(f.path))
         .map(({ path, sha, size }) => ({ path, sha, size }));

@@ -70,9 +70,10 @@ function showSetup(account, direct) {
   $('#library').hidden = true;
   $('#rail').replaceChildren();
   $('#splash')?.remove();
-  setup(async (checked) => {
+  setup(async (checked, isNew) => {
     if (checked) {
       await sync.connect(checked);
+      if (isNew) await sync.startLibrary();
       navigator.storage?.persist?.();
       sync.refresh();
     } else if (!sync.account) await sync.startAsGuest();
@@ -251,7 +252,7 @@ function libraryMenu() {
     }),
     item('How to turn pages and take notes', null, () => { closeLayer(); showGuide(); }),
     ...(!sync.account ? [item('Connect GitHub', 'For your own books, and to share your place and notes with an e-reader', () => { closeLayer(); connectGitHub(); })] : [
-    item('Guide books', 'Reading in Pagefold, and setting up GitHub and an e-reader', showGuides),
+    item('Guide books', 'Reading, setting up GitHub, and a sample newspaper', showGuides),
     item('Sign in again', `Connected to ${owner}/${repo}`, () => { closeLayer(); showSetup(sync.account); }),
     item('Sign out', 'Removes your books and sign-in from this phone', signOut)]),
     h('div', { class: 'item' }, h('small', {}, 'Pagefold is free and open source. ', link('https://github.com/nhoelterhoff/pagefold', 'Get help or see the code')), h('small', {}, describeScreen()))), 'Back to the library');
@@ -259,7 +260,10 @@ function libraryMenu() {
 
 /** The books that come with the app, for someone whose library holds their own. */
 async function showGuides() {
-  const items = await Promise.all(GUIDES.map((g) => shelfItem(g)));
+  // A library made by Pagefold has them as books. Those are the ones with the place and the notes.
+  const own = new Map([...sync.bySha.values()].map((b) => [b.name, b]));
+  const stored = new Set(await files.keys());
+  const items = await Promise.all(GUIDES.map((g) => shelfItem(own.get(g.name) ?? g, stored)));
   sheet('Guide books', h('div', { class: 'shelf' }, items.map((i) => card(i))), 'Back to the library');
 }
 
@@ -448,7 +452,7 @@ async function turn(direction) {
 
 function finished() {
   if (guide(current.sha) && !sync.account) {
-    dialog('The end of this guide', h('p', {}, 'Connect GitHub to read your own books here. You can also do it later from the library.'), [
+    dialog('The end', h('p', {}, 'Connect GitHub to read your own books here. You can also do it later from the library.'), [
       ['Library', closeBook], ['Connect GitHub', async () => { await closeBook(); connectGitHub(); }, true],
     ]);
     return;

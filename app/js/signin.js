@@ -34,9 +34,10 @@ function problem() {
 
 /**
  * show(...elements) draws a screen. done(account) is called with a sign-in that works.
+ * With `create`, the person wants a new library, which done() hears about as its second argument.
  * With `account`, only the sign-in is replaced: its books and unsent notes stay.
  */
-export function signIn({ show, done, account, back }) {
+export function signIn({ show, done, account, create = false, back }) {
   let screen = 0; // counts screens, so work for an older one stops
 
   /** What went wrong and what to do about it. */
@@ -52,14 +53,34 @@ export function signIn({ show, done, account, back }) {
   }
 
   /** Checks reading and writing before anything is saved. */
-  async function check(credentials, { owner, repo }) {
+  async function check(credentials, { owner, repo }, { made = false, openly = false } = {}) {
     const github = new GitHub({ owner, repo, session: new Session(credentials) });
     const info = await github.info();
     if (!await github.canWrite()) throw new Error('read-only');
-    if (!account && !await github.exists('epubs')) {
+    if (account) { await done({ ...credentials, owner: info.owner.login, repo: info.name }); return; }
+    if (info.private === false && !openly) { askPublic(credentials, { owner: info.owner.login, repo: info.name }, made); return; }
+    // Only an empty repository gets a first file, because neither app can list one without. Others stay as they are.
+    const empty = await github.isEmpty();
+    if (empty) {
       await github.addBooksFolder().catch((error) => { throw [403, 404].includes(error.status) ? new Error('read-only') : error; });
     }
-    await done({ ...credentials, owner: info.owner.login, repo: info.name });
+    await done({ ...credentials, owner: info.owner.login, repo: info.name }, made || (create && empty));
+  }
+
+  /** Books and notes belong in a private place. A new library has to be, for one from before it is a warning. */
+  function askPublic(credentials, name, made) {
+    screen++;
+    const error = problem();
+    const full = `${name.owner}/${name.repo}`;
+    const retry = (openly) => () => check(credentials, name, { made, openly }).catch((e) => error.say(advice(e, credentials, full)));
+    show({ step: 'public', title: 'This repository is public', back: credentials.refresh ? askCode : askToken,
+      lead: `Anyone can see the books and notes in ${full}. Make it private first.` },
+    h('ol', { class: 'steps' },
+      step('Open its settings on GitHub', 'At the very bottom, tap “Change visibility” and choose private.',
+        Object.assign(link(`https://github.com/${full}/settings`, 'Open settings'), { className: 'button' })),
+      step('Come back here', 'Then check again.')),
+    error, h('button', { class: 'primary', onclick: retry(false) }, 'Check again'),
+    create || made ? null : h('button', { class: 'quiet', onclick: retry(true) }, 'Use it although it is public'));
   }
 
   async function askCode() {
@@ -91,6 +112,7 @@ export function signIn({ show, done, account, back }) {
       status.textContent = 'Signed in. Looking for your books…';
       open.hidden = true;
       if (account) await check(credentials, account).catch((e) => { throw Object.assign(e, { advice: advice(e, credentials, `${account.owner}/${account.repo}`) }); });
+      else if (create) await startNew(credentials);
       else await findBooks(credentials);
     } catch (e) {
       if (mine !== screen) return;
@@ -158,13 +180,17 @@ export function signIn({ show, done, account, back }) {
       error, connect);
   }
 
+  async function startNew(credentials) {
+    askAccess(credentials, (await new GitHub({ session: new Session(credentials) }).installed()).map((r) => r.full_name));
+  }
+
   /** Goes straight on when one repository has books. Otherwise asks. */
   async function findBooks(credentials) {
     const session = new Session(credentials);
     const app = Boolean(credentials.refresh);
     const github = new GitHub({ session });
     const found = (await (app ? github.installed() : github.repos())).filter((r) => r.permissions?.push);
-    if (app && !found.length) { askAccess(credentials); return; }
+    if (app && !found.length) { byHand(credentials, [], 'Pagefold cannot open any of your repositories yet. Give it access to the one with your books.', true); return; }
     const withBooks = (await Promise.all(found.slice(0, 20).map((r) => new GitHub({ session, ...parseRepository(r.full_name) })
       .exists('epubs').then((has) => has && r, () => null)))).filter(Boolean);
     if (withBooks.length === 1) { await check(credentials, parseRepository(withBooks[0].full_name)); return; }
@@ -177,6 +203,7 @@ export function signIn({ show, done, account, back }) {
 
   /** Signed in, but there is no repository yet that the GitHub app may open, or a new one is wanted next to `known`. */
   function askAccess(credentials, known = []) {
+    create = true;
     const mine = ++screen;
     const error = problem();
     const make = h('button', { class: 'primary', onclick: async () => {
@@ -188,6 +215,8 @@ export function signIn({ show, done, account, back }) {
       try { made = await github.createRepository(LIBRARY.name, LIBRARY.description); } catch (e) {
         if (mine !== screen) return;
         const taken = e.status === 422 && /already exists/i.test(e.message);
+        const open = taken && known.find((name) => name.split('/')[1] === LIBRARY.name);
+        if (open) { askRepository(credentials, [{ full_name: open }], true, `You already have a repository called ${LIBRARY.name}. Tap it to open it.`); return; }
         if (e.status === 403 || e.status === 404 || taken) {
           byHand(credentials, known, taken ? `You already have a repository called ${LIBRARY.name}. Give Pagefold access to it.` : 'GitHub did not let Pagefold create it, so please do it there.', taken);
           return;
@@ -199,7 +228,7 @@ export function signIn({ show, done, account, back }) {
       }
       // GitHub can take a moment until a new repository answers.
       for (let i = 0; mine === screen; i++) {
-        try { await check(credentials, parseRepository(made.full_name)); return; } catch (e) {
+        try { await check(credentials, parseRepository(made.full_name), { made: true }); return; } catch (e) {
           if (i < 3 && !offline(e)) { await new Promise((resolve) => { setTimeout(resolve, 1000); }); continue; }
           if (mine === screen) byHand(credentials, known, 'Your library is created. Pagefold only needs access to it.', true);
           return;
@@ -207,8 +236,8 @@ export function signIn({ show, done, account, back }) {
       }
     } }, 'Create my library');
     show({ step: 'access', title: 'Make a place for your books', back: askCode, lead: 'You are signed in. Your books and notes live in a private repository of your own on GitHub.' },
-      h('p', {}, `Pagefold can make it for you. It is called ${LIBRARY.name}, and only you can see it.`),
-      error, make, h('button', { class: 'quiet', onclick: () => byHand(credentials, known) }, 'I have a repository, or want to create it myself'));
+      h('p', {}, `Pagefold makes it for you now, with a few guides in it. It is called ${LIBRARY.name}, and only you can see it.`),
+      error, make, h('button', { class: 'quiet', onclick: () => byHand(credentials, known) }, 'Create it on GitHub myself'));
   }
 
   /** The same on GitHub's own pages, without the first step when the repository is `there`. */
@@ -221,22 +250,27 @@ export function signIn({ show, done, account, back }) {
       try {
         const found = await new GitHub({ session: new Session(credentials) }).installed();
         if (mine !== screen) return;
-        const now = found.map((r) => r.full_name);
-        if (now.some((name) => !known.includes(name)) || (known.length && event?.type === 'click')) { document.removeEventListener('visibilitychange', again); await findBooks(credentials); }
+        const added = found.map((r) => r.full_name).filter((name) => !known.includes(name));
+        if (added.length || (known.length && event?.type === 'click')) {
+          document.removeEventListener('visibilitychange', again);
+          // The one that is new here is the one meant, also next to another library.
+          if (create && added.length === 1) await check(credentials, parseRepository(added[0])); else await findBooks(credentials);
+        }
         else if (event?.type === 'click') error.say('The GitHub app has no repository yet.');
       } catch (e) { error.say(advice(e, credentials, 'your repository')); }
     };
     document.addEventListener('visibilitychange', again);
-    show({ step: 'access', title: 'Set it up on GitHub', back: () => askAccess(credentials, known), lead: reason || 'Pagefold needs a private repository for your books, and access to it.' },
+    show({ step: 'access', title: 'Set it up on GitHub', back: create ? () => askAccess(credentials, known) : askCode, lead: reason || 'Pagefold needs a private repository for your books, and access to it.' },
       h('ol', { class: 'steps' },
-        there ? null : step('Create the repository', 'The form is filled in. Tap “Create repository” at the end, then come back. If your e-reader already syncs with one, skip this.',
+        there ? null : step('Create the repository', 'The form is filled in. Leave it private, tap “Create repository” at the end, then come back.',
           Object.assign(link(NEW_REPOSITORY, 'Create on GitHub'), { className: 'button' })),
         step('Let Pagefold open it', 'Choose “Only select repositories”, pick the repository and tap “Install” or “Save”. Then come back, and Pagefold continues by itself.',
           Object.assign(link(INSTALL, 'Give access on GitHub'), { className: 'button' }))),
-      error, h('button', { class: 'quiet', onclick: again }, 'I have done this'));
+      error, h('button', { class: 'quiet', onclick: again }, 'I have done this'),
+      create ? null : h('button', { class: 'quiet', onclick: () => askAccess(credentials, known) }, 'Create a new library instead'));
   }
 
-  function askRepository(credentials, choices, haveBooks) {
+  function askRepository(credentials, choices, haveBooks, lead) {
     screen++;
     const error = problem();
     const input = h('input', { type: 'text', id: 'repo', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false', placeholder: 'owner/repository', 'aria-label': 'Repository' });
@@ -248,12 +282,12 @@ export function signIn({ show, done, account, back }) {
     };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') pick(input.value); });
     show({ step: 'repository', title: 'Where are your books?', back: credentials.refresh ? askCode : askToken,
-      lead: haveBooks ? 'More than one repository has a folder called epubs.'
-        : 'No repository with a folder called epubs was found. Choose the one for your books, and Pagefold adds that folder to it.' },
+      lead: lead ?? (haveBooks ? 'More than one repository has a folder called epubs.'
+        : 'No repository with a folder called epubs was found. Choose the one for your books, and put them in a folder with that name.') },
     choices.length ? h('div', { class: 'rows' }, choices.map((r) => h('button', { onclick: () => pick(r.full_name) }, r.full_name))) : null,
     h('label', { for: 'repo' }, choices.length ? 'Another repository' : 'Repository'),
     h('div', { class: 'field' }, input, h('button', { class: 'side', onclick: () => pick(input.value) }, 'Open')),
-    error, credentials.refresh ? h('button', { class: 'quiet', onclick: () => askAccess(credentials, choices.map((r) => r.full_name)) }, 'Create a new repository') : null);
+    error, credentials.refresh ? h('button', { class: 'quiet', onclick: () => askAccess(credentials, choices.map((r) => r.full_name)) }, 'Create a new library') : null);
   }
 
   askCode();
