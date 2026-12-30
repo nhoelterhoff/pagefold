@@ -87,12 +87,10 @@ button { background: none; border: 0; padding: 0; border-radius: 0; cursor: poin
 .marks .found i { background: var(--mark); outline: 2px solid var(--ink); }
 .marks .selection i { background: var(--select); }
 
-.status { position: absolute; left: max(18px, var(--left)); right: max(18px, var(--right)); bottom: calc(var(--bottom) + 6px); font-size: 12px; pointer-events: none; }
-.status .bar { position: relative; height: 5px; border: 1px solid var(--line); margin-bottom: 3px; }
-.status .bar i { position: absolute; inset: 0 auto 0 0; background: var(--ink); }
-.status .bar b { position: absolute; top: -1px; bottom: -1px; width: 1px; background: var(--line); }
-.status .text { display: flex; gap: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.status .chapter { flex: 1; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.status { position: absolute; left: var(--left); bottom: 0; }
+.metric { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.status .metric { min-width: 40vw; min-height: calc(var(--bottom) + 34px); padding: 0 18px calc(var(--bottom) + 4px); text-align: left; font-size: 13px; }
+.status .metric small { font-size: inherit; }
 .no-footer .status { display: none; }
 .ribbon { position: absolute; top: 0; right: 0; width: calc(56px + var(--right)); height: calc(48px + var(--top)); }
 .ribbon.on::after { content: ""; position: absolute; top: 0; right: 0; border: calc(17px + var(--top) / 3) solid transparent; border-top-color: var(--ink); border-right-color: var(--ink); }
@@ -108,6 +106,9 @@ button { background: none; border: 0; padding: 0; border-radius: 0; cursor: poin
 .icon svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: square; }
 .icon:disabled { opacity: .25; }
 .heading { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.facts { padding: 0 18px 12px; }
+.facts div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.facts small { display: block; color: var(--soft); font-variant-numeric: tabular-nums; }
 .tabs { display: flex; border-top: 1px solid var(--faint); }
 .tabs button { flex: 1; min-height: 48px; font-size: 14px; border-top: 4px solid transparent; }
 .tabs { width: 100%; flex: none; }
@@ -213,15 +214,10 @@ textarea { min-height: 120px; margin-bottom: 12px; resize: vertical; }
 #rail .place:disabled { opacity: .5; }
 #rail .gap { flex: 1; }
 #rail .icon[aria-pressed=true] .glyph { fill: currentColor; }
-#rail .progress { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; font-variant-numeric: tabular-nums; }
-#rail .track { flex: 1; min-height: 0; display: flex; gap: 6px; padding: 4px 0 8px; margin-left: 14px; }
-#rail .bar { position: relative; width: 6px; border: 1px solid var(--line); }
-#rail .bar i { position: absolute; inset: 0 0 auto; background: var(--ink); }
-#rail .chapter { min-width: 14px; writing-mode: vertical-rl; font-size: 11px; line-height: 14px; max-height: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
-#rail strong { font-size: 15px; }
-#rail .time { display: flex; flex-direction: column; align-items: center; margin-top: 5px; white-space: nowrap; }
-#rail .time b { font-size: 12.5px; line-height: 1.2; }
-#rail .time small { font-size: 10px; line-height: 1.2; color: var(--soft); }
+#rail .progress { flex: 1; min-height: 0; width: 100%; }
+#rail .metric { width: 100%; min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+#rail .metric b { font-size: 15px; line-height: 1.25; }
+#rail .metric small { color: var(--soft); }
 @media (max-width: 600px) {
   :scope.rail .shelf { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 14px; padding: 18px 8px calc(var(--bottom) + 24px) 16px; }
   :scope.rail .card:not(.resume) strong { font-size: 13px; }

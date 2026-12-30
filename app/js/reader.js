@@ -12,11 +12,12 @@ const FONTS = {
 
 export const DEFAULTS = {
   font: 'serif', size: 19, line: 1.45, margin: 24, align: 'auto', hyphens: true, columns: 'auto',
-  night: false, warm: 'off', warmth: 2, bright: 100, gray: true, animate: false, footer: true, rate: 1,
+  night: false, warm: 'off', warmth: 2, bright: 100, gray: true, animate: false, footer: true, metric: 'chapter', rate: 1,
 };
 
 const CHARACTER = 0.47; // average width of a character, as a share of the text size
 
+const loadedFonts = () => [...document.fonts].filter((f) => f.status === 'loaded').length;
 const isBlank = (s) => /^\s*$/.test(s);
 const span = (node, from, to) => { const r = document.createRange(); r.setStart(node, from); r.setEnd(node, to); return r; };
 
@@ -97,6 +98,7 @@ export class Reader extends EventTarget {
   close() {
     this.token++;
     this.resizer.disconnect();
+    clearTimeout(this.fontTimer);
     clearTimeout(this.resizeTimer);
     this.flow.replaceChildren();
     this.sheet.textContent = '';
@@ -229,19 +231,42 @@ export class Reader extends EventTarget {
     this.useCounts();
     const images = [...this.flow.querySelectorAll('img')];
     await Promise.race([
-      Promise.all([document.fonts.ready, ...images.map((i) => (i.src ? i.decode().catch(() => {}) : null))]),
+      Promise.all([this.fontsIn(), ...images.map((i) => (i.src ? i.decode().catch(() => {}) : null))]),
       new Promise((resolve) => { setTimeout(resolve, 4000); }),
     ]);
     if (token !== this.token) return false;
     this.blend(images);
     this.layout();
     this.flow.style.visibility = '';
+    this.watchFonts([150, 300, 600, 1500, 3000]);
     if (index + 1 < this.book.sections.length) this.prepare(index + 1).catch(() => {});
     return true;
   }
 
+  /** Fonts are only asked for once text is laid out, and one that arrives can show that another is needed. */
+  async fontsIn() {
+    for (let i = 0; i < 6; i++) {
+      void this.flow.offsetWidth;
+      await new Promise((resolve) => { setTimeout(resolve); });
+      const coming = [...document.fonts].filter((f) => f.status === 'loading');
+      if (!coming.length) return;
+      await Promise.allSettled(coming.map((f) => f.loaded));
+    }
+  }
+
+  /** A font that comes later than the page moves its text, so the page is measured again. Safari sends no event for it. */
+  watchFonts([wait, ...rest]) {
+    clearTimeout(this.fontTimer);
+    this.fontTimer = setTimeout(() => {
+      if (!this.book) return;
+      if (loadedFonts() !== this.fonts && !this.flow.style.visibility) this.restyle();
+      if (rest.length) this.watchFonts(rest);
+    }, wait);
+  }
+
   /** Lists what is on the pages, in reading order. */
   layout() {
+    this.fonts = loadedFonts();
     this.page = this.page ?? 0;
     this.origin = this.flow.getBoundingClientRect().left;
     this.leaves = [];
@@ -422,6 +447,7 @@ export class Reader extends EventTarget {
       box.append(document.importNode(html, true));
       this.clip.append(style, box);
       await Promise.all([...box.querySelectorAll('img')].map((img) => (img.src ? img.decode().catch(() => {}) : null)));
+      await this.fontsIn();
       if (run === this.counting && this.book && !this.counts[i]) {
         const { page, gap } = this.geometry;
         this.counts[i] = Math.max(1, Math.round((box.scrollWidth + gap) / (page + gap)));

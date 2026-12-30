@@ -97,11 +97,11 @@ async function visit(github, t, { serviceWorkers = 'block', standalone, userAgen
 
 const synced = (page) => page.waitForFunction(() => document.querySelector('#library header small')?.textContent.startsWith('Synced')
   && !document.querySelector('#library').innerText.includes('Tap to download'));
-const status = (page) => page.textContent('.status');
+const status = (page) => page.evaluate(() => document.querySelector('.status').dataset.place);
 
 async function open(page) {
   await page.click('.card');
-  await page.waitForFunction(() => document.querySelector('.status').textContent && document.querySelector('.flow').style.visibility === '', null, { timeout: 10_000 })
+  await page.waitForFunction(() => document.querySelector('.status').dataset.place && document.querySelector('.flow').style.visibility === '', null, { timeout: 10_000 })
     .catch(async () => assert.fail(`The book did not open: ${await page.textContent('#toast')}`));
   await page.waitForTimeout(400);
   const guide = page.locator('text="Start reading"');
@@ -135,7 +135,7 @@ async function highlight(page, action, watch = async () => {}) {
   const find = () => page.evaluate(() => {
     if (document.querySelector('.flow').style.visibility) return null; // still loading
     const clip = document.querySelector('.clip').getBoundingClientRect();
-    const p = [...document.querySelectorAll('.flow p')].find((e) => {
+    const p = [...document.querySelectorAll('.flow:not(.measuring) p')].find((e) => { // not the hidden copy that pages are counted with
       const r = e.getBoundingClientRect();
       return e.textContent.length > 120 && r.left >= clip.left - 1 && r.right <= clip.right + 1 && r.top > 100 && r.top < 450;
     });
@@ -736,9 +736,13 @@ test('shows the time left, and learns the pace from pages that were read', async
   for (let i = 0; i < 4; i++) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(250); }
   const pace = () => page.evaluate(async () => (await import('./js/store.js')).kv.get('pace'));
   assert.equal(await pace(), undefined, 'skimming does not count');
-  const status = await page.textContent('.status');
-  assert.match(status, /⇒ \d+ · \d+ min/);
-  assert.match(status, /Book \d+ min/);
+  // One number at a time. A tap shows the next, the last one is nothing, and the choice stays.
+  const seen = [];
+  for (let i = 0; i < 6; i++) { seen.push((await page.textContent('.status')).trim()); await page.click('.metric'); }
+  for (const [i, pattern] of [/^\d+ min left in chapter$/, /^\d+ min left in book$/, /^~?\d+ of \d+$/, /^\d+% read$/, /^$/, /left in chapter$/].entries()) assert.match(seen[i], pattern);
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForTimeout(250);
+  assert.match(await page.textContent('.status'), /left in book$/);
   // One page read slowly.
   await page.evaluate(() => { const { now } = Date; window.ahead = 0; Date.now = () => now() + window.ahead; });
   await page.keyboard.press('ArrowRight');
@@ -759,6 +763,29 @@ test('shows the time left, and learns the pace from pages that were read', async
   await page.keyboard.press('ArrowRight');
   await page.waitForTimeout(300);
   assert.equal((await pace()).pages, 1);
+});
+
+test('pages are measured again when a font arrives late', async (t) => {
+  const page = await visit(mockGitHub({}), t);
+  const counted = await page.evaluate(async () => {
+    const { Reader, DEFAULTS } = await import('./js/reader.js');
+    const doc = new DOMParser().parseFromString(`<html xmlns="http://www.w3.org/1999/xhtml"><body><p>${'Some words that fill many lines and wrap differently in another font. '.repeat(150)}</p></body></html>`, 'application/xhtml+xml');
+    document.querySelector('#setup').hidden = true;
+    document.querySelector('#reader').hidden = false;
+    const reader = new Reader(document.querySelector('.surface'), { ...DEFAULTS, font: 'book' });
+    await reader.open({ sections: [{}], toc: [], language: 'en', plainText: async () => 'text', section: async () => ({ html: doc.documentElement, rules: 'p { font-family: Late, monospace }', globals: '' }), close() {} });
+    await reader.show(0);
+    const before = reader.pages;
+    document.fonts.add(new FontFace('Late', 'url(fonts/noto-sans-latin-400-normal.woff2)'));
+    void document.querySelector('.flow').offsetWidth;
+    await document.fonts.ready;
+    await new Promise((resolve) => { setTimeout(resolve, 1500); });
+    const after = reader.pages;
+    await reader.restyle();
+    return { before, after, right: reader.pages };
+  });
+  assert.notEqual(counted.before, counted.right, 'the font makes a difference');
+  assert.equal(counted.after, counted.right);
 });
 
 test('the library stays put while it is scrolled and synced', async (t) => {

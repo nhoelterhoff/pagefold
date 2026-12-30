@@ -347,34 +347,57 @@ function onPage(place) {
 function renderStatus(place) {
   const here = `${reader.section} ${reader.page}`;
   if (shownPage !== here || !shownAt) { shownPage = here; shownAt = Date.now(); shownChars = place.shown; }
-  const { chapter, book } = timeLeft(place);
-  const about = place.exact ? '' : '~';
-  const pages = place.cols === 2 ? `${place.page}–${Math.min(place.page + 1, place.pages)}` : place.page;
-  const ticks = reader.weights.map((_, i) => reader.weightBefore(i) / reader.total).slice(1, 80);
-  $('.status').replaceChildren(
-    h('div', { class: 'bar' }, h('i', { style: `width:${place.progress * 100}%` }), ticks.map((t) => h('b', { style: `left:${t * 100}%` }))),
-    h('div', { class: 'text' }, h('span', {}, `${about}${pages} / ${place.pages}`), h('span', {}, percent(place.progress)),
-      h('span', { 'aria-label': `${chapter} left in this chapter` }, `⇒ ${Math.max(0, place.left)}${chapter && ` · ${chapter}`}`),
-      book && h('span', { 'aria-label': `${book} left in the book` }, `Book ${book}`), h('span', { class: 'chapter' }, place.chapter)),
-  );
+  const metric = settings.footer ? metricButton(place) : null;
+  $('.status').dataset.place = `${pagesOf(place).join(' / ')} ${percent(place.progress)}`;
+  $('.status').replaceChildren(...[metric].filter(Boolean));
   const marked = reader.bookmarksHere().length > 0;
   $('.ribbon').classList.toggle('on', marked);
-  readerRail(place, pages, marked);
+  readerRail(place, marked);
   document.body.classList.toggle('two-up', place.cols === 2);
 }
 
-/** The status bar, menu and bookmark in the strip, so the text gets the full height. The middle turns the page. */
-function readerRail(place, pages, marked) {
+function pagesOf({ exact, cols, page, pages }) {
+  return [`${exact ? '' : '~'}${cols === 2 ? `${page}–${Math.min(page + 1, pages)}` : page}`, pages];
+}
+
+/** What can be shown about this page: name, value and what it means. */
+function metrics(place) {
   const { chapter, book } = timeLeft(place);
-  const left = (time, what) => time && h('span', { class: 'time' }, h('b', {}, time), h('small', {}, `left in ${what}`));
+  const [page, pages] = pagesOf(place);
+  return [
+    chapter && ['chapter', chapter, 'left in chapter'], book && ['book', book, 'left in book'],
+    ['page', page, `of ${pages}`], ['percent', percent(place.progress), 'read'], ['none', '', ''],
+  ].filter(Boolean);
+}
+
+/** All of it, for the menu. */
+function facts(place) {
+  const { chapter, book } = timeLeft(place);
+  const left = chapter ? `${chapter} left in chapter, ${book} in book` : book && `${book} left in book`;
+  return [`Page ${pagesOf(place).join(' of ')} · ${percent(place.progress)}`, left].filter(Boolean);
+}
+
+/** One number, as on a Kindle. A tap shows the next one, and after the last one nothing. */
+function metricButton(place) {
+  const all = metrics(place);
+  // The last chapter has no time of its own, and the last page none at all.
+  const shown = all.find(([name]) => name === settings.metric) ?? all[0];
+  const [, value, label] = shown;
+  return h('button', { class: 'metric', 'aria-label': `${value ? `${value} ${label}` : 'Nothing shown'}. Tap for the next number`, onclick: () => {
+    settings = { ...settings, metric: all[(all.indexOf(shown) + 1) % all.length][0] };
+    kv.set('settings', settings);
+    renderStatus(reader.location());
+  } }, value && [h('b', {}, value), ' ', h('small', {}, label)]);
+}
+
+/** Menu, one number and bookmark in the strip, so the text gets the full height. The space between turns the page. */
+function readerRail(place, marked) {
   if (!hasRail()) { $('#rail').replaceChildren(); return; }
-  $('#rail').replaceChildren(
+  $('#rail').replaceChildren(...[
     icon('more', 'Menu', showMenu),
-    h('button', { class: 'progress', 'aria-label': 'Next page', onclick: () => turn(1) }, settings.footer ? [
-      h('span', { class: 'track' }, h('span', { class: 'bar' }, h('i', { style: `height:${place.progress * 100}%` })), h('span', { class: 'chapter' }, place.chapter)),
-      h('strong', {}, percent(place.progress)), h('small', {}, `${place.exact ? '' : '~'}${pages}`), h('small', {}, `of ${place.pages}`),
-      left(chapter, 'chapter'), left(book, 'book')] : null),
-    icon('place', 'Bookmark this page', toggleBookmark, { 'aria-pressed': String(marked) }));
+    h('button', { class: 'progress', 'aria-label': 'Next page', onclick: () => turn(1) }),
+    settings.footer && metricButton(place),
+    icon('place', 'Bookmark this page', toggleBookmark, { 'aria-pressed': String(marked) })].filter(Boolean));
 }
 
 async function turn(direction) {
@@ -562,6 +585,7 @@ function showMenu() {
         canSpeak && icon('speak', 'Read aloud', () => { closeLayer(); readAloud(); }),
         icon('undo', 'Previous location', () => { closeLayer(); reader.back(); }, { disabled: !reader.history.length }),
         icon('sync', 'Position on other devices', () => { closeLayer(); checkOtherDevices(0, true); })),
+      h('div', { class: 'facts' }, h('div', {}, place.chapter), ...facts(place).map((line) => h('small', {}, line))),
       h('div', { class: 'tabs' }, [['Contents', showContents], ['Notes', showNotes], ['Search', showSearch], ['Go to', showSkim]]
         .map(([name, run]) => h('button', { onclick: run }, name)))),
     h('div', { class: 'panel down' },
