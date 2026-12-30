@@ -502,7 +502,7 @@ test('asks for the repository when the app has none, or there is a choice', asyn
   await page.waitForSelector('text="No books yet"');
 });
 
-const PAPERS = ['README.md', 'AGENTS.md', 'CLAUDE.md'];
+const PAPERS = ['README.md', 'AGENTS.md', 'CLAUDE.md', '.agents/skills/daily-edition/SKILL.md', '.claude/skills/daily-edition/SKILL.md', '.agents/skills/handle-notes/SKILL.md', '.claude/skills/handle-notes/SKILL.md'];
 const SEEDED = ['epubs/README.md', 'epubs/Reading in Pagefold.epub', 'epubs/Your Library on GitHub.epub', 'epubs/The Daily Edition - Sample.epub'];
 
 test('a new library can be made on GitHub when Pagefold may not', async (t) => {
@@ -568,6 +568,7 @@ test('creates a private library with the guides in it, and what was marked in th
   assert.deepEqual(github.writes.filter((w) => w.startsWith('epubs/')), SEEDED);
   assert.deepEqual(github.writes.filter((w) => PAPERS.includes(w)), PAPERS);
   assert.match(github.text('AGENTS.md'), /^# Instructions for AI agents/);
+  assert.match(github.text(PAPERS[3]), /^---\nname: daily-edition\n/);
   // The very same bytes, so that an e-reader shares the position.
   const file = readFileSync(new URL('../app/guides/reading.epub', import.meta.url));
   assert.ok(github.files.get(SEEDED[1]).equals(file));
