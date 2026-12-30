@@ -115,7 +115,8 @@ async function showLibrary() {
     const newest = [info.position, info.seen, backup && { timestamp: backup.time, progress: backup.progress }]
       .filter(Boolean).sort((a, b) => b.timestamp - a.timestamp)[0];
     const { timestamp: time = 0, progress } = newest ?? {};
-    items.push({ book, ready, time, progress, author: info.author?.split('\n')[0], about: info.about,
+    const left = ready && info.chars && !(progress >= 0.995) ? duration(info.chars * (1 - (progress ?? 0))) : '';
+    items.push({ book, ready, time, progress, left, author: info.author?.split('\n')[0], about: info.about,
       url: coverUrl(book.sha, info.cover), title: info.title || book.name.replace(/\.epub$/i, '') });
   }
   if (run !== libraryRun || current) return;
@@ -139,6 +140,7 @@ async function showLibrary() {
   }
   $('#library').hidden = !$('#setup').hidden;
   if (!$('#library').hidden) libraryRail();
+  measureBooks().catch(() => {});
 }
 
 /** The card that is already there, if it would look the same. */
@@ -190,14 +192,17 @@ const meter = (progress) => h('div', { class: 'meter' }, h('i', { style: `width:
 function card(item) {
   const { book, ready, progress, title, about } = item;
   return h('button', { class: 'card', onclick: () => openBook(book) }, cover(item), progress ? meter(progress) : null, item.url && h('strong', {}, title),
-    h('small', {}, !ready ? 'Tap to download' : progress >= 0.995 ? 'Finished' : progress ? `${percent(progress)} read` : about || 'New'));
+    h('small', {}, !ready ? 'Tap to download' : progress >= 0.995 ? 'Finished' : progress ? [percent(progress), item.left && `${item.left} left`].filter(Boolean).join(' · ') : opening(item)));
 }
+
+/** What a new book says about itself, with the time it takes, unless it gives one. */
+const opening = ({ about, left }) => (/\d\s*(min|h)\b/.test(about ?? '') ? about : [about || 'New', left].filter(Boolean).join(' · '));
 
 /** The book in progress, large and first, so carrying on is one tap. */
 function resumeCard(item) {
   return h('button', { class: 'card resume', onclick: () => openBook(item.book) }, cover(item), h('div', { class: 'about' },
     h('small', {}, 'Continue reading'), h('strong', {}, item.title), item.author && item.author !== item.title ? h('span', {}, item.author) : null,
-    meter(item.progress), h('small', {}, `${percent(item.progress)} read`)));
+    meter(item.progress), h('small', {}, [`${percent(item.progress)} read`, item.left && `${item.left} left`].filter(Boolean).join(' · '))));
 }
 
 function emptyShelf() {
@@ -340,14 +345,17 @@ function onPage(place) {
 }
 
 function renderStatus(place) {
-  if (!shownAt) { shownAt = Date.now(); shownChars = place.shown; }
+  const here = `${reader.section} ${reader.page}`;
+  if (shownPage !== here || !shownAt) { shownPage = here; shownAt = Date.now(); shownChars = place.shown; }
+  const { chapter, book } = timeLeft(place);
   const about = place.exact ? '' : '~';
   const pages = place.cols === 2 ? `${place.page}–${Math.min(place.page + 1, place.pages)}` : place.page;
   const ticks = reader.weights.map((_, i) => reader.weightBefore(i) / reader.total).slice(1, 80);
   $('.status').replaceChildren(
     h('div', { class: 'bar' }, h('i', { style: `width:${place.progress * 100}%` }), ticks.map((t) => h('b', { style: `left:${t * 100}%` }))),
     h('div', { class: 'text' }, h('span', {}, `${about}${pages} / ${place.pages}`), h('span', {}, percent(place.progress)),
-      h('span', {}, `⇒ ${Math.max(0, place.left)}`), h('span', {}, timeLeft(place)), h('span', { class: 'chapter' }, place.chapter)),
+      h('span', { 'aria-label': `${chapter} left in this chapter` }, `⇒ ${Math.max(0, place.left)}${chapter && ` · ${chapter}`}`),
+      book && h('span', { 'aria-label': `${book} left in the book` }, `Book ${book}`), h('span', { class: 'chapter' }, place.chapter)),
   );
   const marked = reader.bookmarksHere().length > 0;
   $('.ribbon').classList.toggle('on', marked);
@@ -357,12 +365,15 @@ function renderStatus(place) {
 
 /** The status bar, menu and bookmark in the strip, so the text gets the full height. The middle turns the page. */
 function readerRail(place, pages, marked) {
+  const { chapter, book } = timeLeft(place);
+  const left = (time, what) => time && h('span', { class: 'time' }, h('b', {}, time), h('small', {}, `left in ${what}`));
   if (!hasRail()) { $('#rail').replaceChildren(); return; }
   $('#rail').replaceChildren(
     icon('more', 'Menu', showMenu),
     h('button', { class: 'progress', 'aria-label': 'Next page', onclick: () => turn(1) }, settings.footer ? [
       h('span', { class: 'track' }, h('span', { class: 'bar' }, h('i', { style: `height:${place.progress * 100}%` })), h('span', { class: 'chapter' }, place.chapter)),
-      h('strong', {}, percent(place.progress)), h('small', {}, `${place.exact ? '' : '~'}${pages}`), h('small', {}, `of ${place.pages}`), timeLeft(place) && h('small', { class: 'time', 'aria-label': `${timeLeft(place)} left in this chapter` }, timeLeft(place))] : null),
+      h('strong', {}, percent(place.progress)), h('small', {}, `${place.exact ? '' : '~'}${pages}`), h('small', {}, `of ${place.pages}`),
+      left(chapter, 'chapter'), left(book, 'book')] : null),
     icon('place', 'Bookmark this page', toggleBookmark, { 'aria-pressed': String(marked) }));
 }
 
@@ -388,6 +399,7 @@ function finished() {
 // How fast this person reads, in characters a minute. Measured from page turns and kept on the phone.
 let pace = { rate: 0, pages: 0 };
 let shownAt = 0;
+let shownPage = '';
 let shownChars = 0;
 
 function measurePace() {
@@ -401,7 +413,52 @@ function measurePace() {
   shownAt = 0;
 }
 
-const timeLeft = (place) => (pace.pages >= 5 && place.unread > 0 ? `${Math.max(1, Math.round(place.unread / pace.rate))} min` : '');
+// Adults read about 238 words a minute (Brysbaert 2019), with the space about 6 characters each.
+const USUAL = 1430;
+const SURE = 8; // pages until only the measured pace counts
+
+function minutesFor(chars) {
+  const measured = Math.min(pace.pages, SURE);
+  return chars / ((pace.rate * measured + USUAL * (SURE - measured)) / SURE);
+}
+
+/** "12 min" or "2 h 5 min". Hours get rounder, because nobody reads that evenly. */
+function duration(chars) {
+  const minutes = minutesFor(chars);
+  if (minutes < 60) return `${Math.max(1, Math.round(minutes))} min`;
+  const rounded = Math.round(minutes / 5) * 5;
+  return `${Math.floor(rounded / 60)} h${rounded % 60 ? ` ${rounded % 60} min` : ''}`;
+}
+
+/** For the chapter and the book from the top of this page. In the last chapter both are the same, so only the book. */
+function timeLeft({ unread, after, atEnd }) {
+  if (atEnd || unread + after <= 0) return { chapter: '', book: '' };
+  return { chapter: after > 0 && unread > 1 ? duration(unread) : '', book: duration(unread + after) };
+}
+
+/** Text length of every book on the phone, for the library. One after the other, so nothing waits for it. */
+let measuring = false;
+async function measureBooks() {
+  if (measuring) return;
+  measuring = true;
+  try {
+    for (const { sha } of [...sync.library('epubs'), ...sync.library('archive')]) {
+      if (current) return;
+      if ((await sync.book(sha)).chars !== undefined) continue;
+      const data = await files.get(sha);
+      if (!data) continue;
+      let chars = 0; // stays so for a book that cannot be read, or it would be tried again and again
+      try {
+        const book = await Epub.open(data);
+        for (let i = 0; i < book.sections.length; i++) chars += (await book.plainText(i)).length;
+        book.close();
+      } catch { /* the book says what is wrong when it is opened */ }
+      await sync.update(sha, (b) => { b.chars = chars; });
+      sync.changed();
+      await new Promise((resolve) => { setTimeout(resolve, 30); });
+    }
+  } finally { measuring = false; }
+}
 
 let wakeLock;
 let sleepTimer;
@@ -567,13 +624,15 @@ function showSearch(event, query = '') {
 }
 
 function showSkim() {
-  const label = h('p', {}, percent(reader.location().progress));
+  const chars = reader.texts.reduce((sum, t) => sum + t.length, 0);
+  const at = (progress) => `${percent(progress)}${progress < 0.995 && chars ? ` · ${duration(chars * (1 - progress))} left` : ''}`;
+  const label = h('p', {}, at(reader.location().progress));
   const slider = h('input', { type: 'range', min: '0', max: '1000', 'aria-label': 'Position in the book' });
   slider.value = reader.location().progress * 1000;
   reader.remember();
   let timer;
   slider.addEventListener('input', () => {
-    label.textContent = percent(slider.value / 1000);
+    label.textContent = at(slider.value / 1000);
     clearTimeout(timer);
     timer = setTimeout(() => { moved = true; reader.goToFraction(slider.value / 1000); }, 120);
   });
@@ -838,6 +897,8 @@ async function start() {
   document.addEventListener('visibilitychange', () => {
     if (!sync.account) return;
     if (document.hidden) {
+      shownAt = 0; // nobody reads this page now, so it does not count
+      shownPage = '';
       if (current) sync.push(current.sha, true).catch(() => {}); // anything that fails stays queued
     } else comeBack();
   });

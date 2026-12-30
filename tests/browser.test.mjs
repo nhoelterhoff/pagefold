@@ -727,6 +727,40 @@ test('a book keeps its own look: no app styles, no overlap, white pictures on pa
   assert.deepEqual(seen, { gap: true, note: ['block', '0px', '0px'], other: ['block', 'static', '0px'], pictures: ['on-paper ink', '', ''] });
 });
 
+test('shows the time left, and learns the pace from pages that were read', async (t) => {
+  const page = await visit(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await connect(page);
+  await synced(page);
+  await page.waitForFunction(() => /\d min/.test(document.querySelector('.card small:last-child').textContent));
+  await open(page);
+  for (let i = 0; i < 4; i++) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(250); }
+  const pace = () => page.evaluate(async () => (await import('./js/store.js')).kv.get('pace'));
+  assert.equal(await pace(), undefined, 'skimming does not count');
+  const status = await page.textContent('.status');
+  assert.match(status, /⇒ \d+ · \d+ min/);
+  assert.match(status, /Book \d+ min/);
+  // One page read slowly.
+  await page.evaluate(() => { const { now } = Date; window.ahead = 0; Date.now = () => now() + window.ahead; });
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(250);
+  const characters = await page.evaluate(() => {
+    const clip = document.querySelector('.clip').getBoundingClientRect();
+    return [...document.querySelectorAll('.flow p, .flow li')].filter((e) => { const r = e.getBoundingClientRect(); return r.left >= clip.left - 1 && r.right <= clip.right + 1; }).reduce((n, e) => n + e.textContent.length, 0);
+  });
+  assert.ok(characters > 150);
+  await page.evaluate((ms) => { window.ahead += ms; }, characters / 400 * 60_000);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(300);
+  const learned = await pace();
+  assert.equal(learned.pages, 1);
+  assert.ok(learned.rate > 200 && learned.rate < 900, String(learned.rate));
+  // Hours on one page are a break.
+  await page.evaluate(() => { window.ahead += 3 * 3_600_000; });
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(300);
+  assert.equal((await pace()).pages, 1);
+});
+
 test('the library stays put while it is scrolled and synced', async (t) => {
   const many = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`epubs/Book ${i + 10}.epub`, Buffer.concat([sample, Buffer.from([i])])]));
   const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample, ...many }), t);
