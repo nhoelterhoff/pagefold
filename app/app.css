@@ -240,6 +240,14 @@ textarea { min-height: 120px; margin-bottom: 12px; resize: vertical; }
 #reader.speaking .surface { padding-bottom: calc(var(--bottom) * .6 + 66px); }
 .speaking .status { display: none; }
 
+/* ---- a picture on its own ---- */
+.viewer { position: absolute; inset: 0; overflow: hidden; touch-action: none; background: var(--paper); padding: var(--top) var(--right) var(--bottom) var(--left); }
+.viewer > :is(img, svg) { position: absolute; max-width: none; }
+.viewer > img.on-paper { mix-blend-mode: multiply; }
+:scope.night .viewer > img.on-paper { mix-blend-mode: normal; }
+:scope.night .viewer > img.on-paper.ink { filter: invert(1); }
+.viewer .icon { position: absolute; top: calc(var(--top) + 6px); right: calc(var(--right) + 6px); background: var(--paper); border: 1.5px solid var(--line); border-radius: 50%; width: 46px; height: 46px; }
+
 /* ---- warm light: multiplying takes the blue out of everything, pictures too ---- */
 #warm { position: absolute; inset: -4px; z-index: 10; pointer-events: none; mix-blend-mode: multiply; }
 

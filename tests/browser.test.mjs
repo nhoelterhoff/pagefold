@@ -819,6 +819,60 @@ test('starts on a screen in the color it was left in, which matches the launch p
   assert.ok(pictures.length >= 28 && pictures.every(Boolean));
 });
 
+test('holding a picture opens it, and it can be enlarged', async (t) => {
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await open(page);
+  const number = async () => /\d+/.exec(await status(page))[0];
+  const before = await number();
+  const box = await page.locator('.flow img').boundingBox();
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.waitForSelector('.viewer img');
+  await page.mouse.up();
+  assert.equal(await number(), before, 'letting go does not turn the page');
+  const width = async () => (await page.locator('.viewer img').boundingBox()).width;
+  const fitted = await width();
+  await page.mouse.dblclick(x, y);
+  assert.ok(Math.abs(await width() / fitted - 2.5) < 0.02);
+  const left = async () => (await page.locator('.viewer img').boundingBox()).x;
+  const from = await left();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.up();
+  assert.ok(Math.abs(from - 60 - await left()) < 2);
+  // Two fingers.
+  await page.evaluate(() => {
+    const view = document.querySelector('.viewer');
+    view.setPointerCapture = () => {};
+    const send = (type, pointerId, clientX) => view.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId, clientX, clientY: 300 }));
+    send('pointerdown', 11, 150); send('pointerdown', 12, 250); send('pointermove', 11, 180); send('pointermove', 12, 220);
+    send('pointerup', 11, 180); send('pointerup', 12, 220);
+  });
+  assert.ok(Math.abs(await width() / fitted - 1) < 0.02, 'pinched back to the whole picture');
+  await page.click('[aria-label="Close the picture"]');
+  assert.equal(await page.locator('.viewer').count(), 0);
+});
+
+test('night mode follows the iPhone until someone chooses', async (t) => {
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  const night = () => page.evaluate(() => [document.documentElement.classList.contains('night'), document.querySelector('meta[name=theme-color]').content]);
+  await page.emulateMedia({ colorScheme: 'light' });
+  assert.deepEqual(await night(), [false, '#f6f5f1']);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForFunction(() => document.documentElement.classList.contains('night'));
+  assert.deepEqual(await night(), [true, '#000000']);
+  await page.click('[aria-label="Menu"]:visible, [aria-label="Settings"]:visible');
+  await page.click('text="Night mode: like the iPhone"');
+  await page.click('text="Night mode: on"');
+  await page.waitForSelector('text="Night mode: off"');
+  assert.equal((await night())[0], false, 'off stays off, also when iOS is dark');
+  await page.reload();
+  await page.waitForSelector('.card');
+  assert.equal((await night())[0], false);
+});
+
 test('the library stays put while it is scrolled and synced', async (t) => {
   const many = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`epubs/Book ${i + 10}.epub`, Buffer.concat([sample, Buffer.from([i])])]));
   const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample, ...many }), t);
