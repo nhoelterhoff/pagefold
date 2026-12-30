@@ -237,8 +237,10 @@ textarea { min-height: 120px; margin-bottom: 12px; resize: vertical; }
 #rail .icon[aria-pressed=true] .glyph { fill: currentColor; }
 #rail .progress { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; }
 #rail .track { flex: 1; min-height: 0; display: flex; gap: 6px; padding: 4px 0 2px; margin-left: 14px; }
-#rail .bar { position: relative; width: 6px; border: 1px solid var(--line); }
+#rail .bar { position: relative; width: 8px; border: 1px solid var(--line); }
 #rail .bar i { position: absolute; inset: 0 0 auto; background: var(--ink); }
+#rail .bar b { position: absolute; left: 0; right: 0; height: 1px; background: var(--ink); } /* a chapter starts */
+#rail .bar b.read { background: var(--paper); }
 #rail .chapter { min-width: 14px; writing-mode: vertical-rl; font-size: 11px; line-height: 14px; max-height: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
 #rail .metric { width: 100%; min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 #rail .metric b { font-size: calc(15px * min(1.12, var(--ui))); line-height: 1.25; }

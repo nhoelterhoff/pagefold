@@ -434,6 +434,20 @@ export class Reader extends EventTarget {
     return label;
   }
 
+  /** Where the chapters of the top level start, as shares of the book. Ones too close together to tell apart are left out. */
+  chapterStarts(apart = 0.02) {
+    const levels = Map.groupBy ? Map.groupBy(this.book.toc, (entry) => entry.depth)
+      : this.book.toc.reduce((map, entry) => map.set(entry.depth, [...(map.get(entry.depth) ?? []), entry]), new Map());
+    // A table of contents may have the title of the book as its only top entry.
+    const top = [...levels.keys()].sort((a, b) => a - b).find((depth) => levels.get(depth).length > 1);
+    const starts = [];
+    for (const { section } of levels.get(top) ?? []) {
+      const at = this.weightBefore(section) / this.total;
+      if (at - (starts.at(-1) ?? 0) >= apart && 1 - at >= apart) starts.push(at);
+    }
+    return starts;
+  }
+
   byId(id) { return id ? this.body.querySelector(`[id="${CSS.escape(id)}"], a[name="${CSS.escape(id)}"]`) : null; }
 
   /** Lays out the other sections out of sight to get real page numbers. */
