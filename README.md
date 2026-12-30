@@ -36,6 +36,7 @@ Your sign-in is stored on the phone. Books, notes and positions go directly betw
 - **Look closely:** hold a picture to open it on its own, then use two fingers or a double tap to enlarge it.
 - **Night mode** follows the iPhone's Light and Dark, or stays on or off.
 - **Text size and contrast** of the menus and the library follow the iPhone's settings. The book has its own text size.
+- **Progress:** on the iPhone Duo's outer display, a line in the strip shows how far you are and where chapters start, next to the name of the chapter.
 - **One number at a time:** tap it to switch between time left in the chapter, time left in the book, page, percentage and nothing. The menu shows them all.
 - **Time left:** the library also shows how long each book takes. It starts from an average pace and learns yours from your page turns. Breaks and skimming do not count. Your pace stays on the phone.
 - **Read aloud:** the speaker in the menu reads from the current page with the phone's own voice, marks each sentence and turns the pages. iOS may stop it when the phone is locked.
