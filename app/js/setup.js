@@ -1,13 +1,11 @@
 // First start: add to the Home Screen, a short welcome, then sign in.
 import { WEB_SIGN_IN } from './config.js';
+import { askInstall, canInstall, installed, onAndroid, onInstall, onIPhone, PHONE } from './device.js';
 import { signIn } from './signin.js';
 import { glyph, h, link } from './ui.js';
 
 const root = document.querySelector('#setup');
 const PLUGIN = 'https://github.com/nhoelterhoff/githubsync.koplugin';
-
-export const installed = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-const onIPhone = () => 'standalone' in navigator; // only iOS browsers have this property
 
 function mark() {
   return h('img', { class: 'mark', src: 'icons/icon-192.png', alt: '', width: '76', height: '76' });
@@ -48,10 +46,27 @@ function install(next) {
     h('button', { class: 'quiet', onclick: next }, 'Continue in the browser instead'));
 }
 
+/** Android keeps the books in one place for the browser and the installed app, so this can also wait. */
+function installOnAndroid(next, done = false) {
+  onInstall((now) => { if (root.dataset.step === 'install' && !root.hidden) installOnAndroid(next, now); });
+  const later = h('button', { class: 'quiet', onclick: next }, 'Continue in the browser instead');
+  if (done) {
+    show({ step: 'install', title: 'Pagefold is on its way', lead: 'Open it from your Home Screen or your list of apps, and connect your books there. It can take a moment to appear.' }, later);
+    return;
+  }
+  show({ step: 'install', title: 'Install Pagefold', lead: 'It then opens like an app: full screen, offline, and with your books kept on this phone.' },
+    canInstall() ? h('button', { class: 'primary', onclick: askInstall }, 'Install')
+      : h('ol', { class: 'steps pictures' },
+        row('dots', 'Open your browser’s menu', 'In Chrome, the three dots next to the address.'),
+        row('add', 'Choose “Add to Home screen” or “Install app”', 'Then tap “Install”.'),
+        row('book', 'Open Pagefold from your Home Screen')),
+    later);
+}
+
 /** The two ways to a library. Without `read` there is no third, because the person already reads without one. */
 function welcome({ create, connect, read, back }) {
   const way = (name, title, detail, onclick, first) => h('button', { class: first ? 'way first' : 'way', onclick }, glyph(name), h('span', {}, h('strong', {}, title), h('small', {}, detail)));
-  show({ step: 'welcome', title: 'Your books, on your iPhone', back,
+  show({ step: 'welcome', title: `Your books, on your ${PHONE}`, back,
     lead: 'The same EPUBs here and on your e-reader, with your place and your notes.' },
   way('add', 'Create a new library', 'Pagefold makes a private GitHub repository with a few guides in it.', create, true),
   way('sync', 'Connect my library', 'A repository with your books, such as the one your e-reader uses.', connect),
@@ -74,8 +89,8 @@ export function setup(finish, account, guest, returned) {
   };
   if (returned) signIn({ show, create: Boolean(returned.context?.create), web, returned, back: () => start(guest && stop), done: finish });
   else if (guest) start(stop);
-  else if (onIPhone() && !installed()) {
-    const first = () => install(() => start(first));
+  else if ((onIPhone || onAndroid) && !installed()) {
+    const first = () => (onIPhone ? install : installOnAndroid)(() => start(first));
     first();
   } else start();
 }

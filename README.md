@@ -2,17 +2,17 @@
 
 [![CI](https://github.com/nhoelterhoff/pagefold/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nhoelterhoff/pagefold/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A reader for iPhone that shares its books, reading position and notes with KOReader through GitHub. It works with a library synced by [githubsync.koplugin](https://github.com/nhoelterhoff/githubsync.koplugin), looks and behaves like KOReader on an e-reader, and is laid out for the iPhone Duo: one page on the outer display, two pages on the inner one, and buttons and progress in the strip beside the clock. Night mode and a warm light without most of the blue help in the evening.
+A reader for iPhone and Android that shares its books, reading position and notes with KOReader through GitHub. It works with a library synced by [githubsync.koplugin](https://github.com/nhoelterhoff/githubsync.koplugin), looks and behaves like KOReader on an e-reader, and is laid out for the iPhone Duo: one page on the outer display, two pages on the inner one, and buttons and progress in the strip beside the clock. Night mode and a warm light without most of the blue help in the evening.
 
 ![Two pages side by side on the inner display](docs/inner.png)
 
 ![The library and one page on the outer display](docs/outer.png)
 
-**Status:** new. It is tested on Safari's engine and in use on an iPhone Duo. Pagefold is an independent project and is not part of KOReader.
+**Status:** new. It is tested on Safari's engine and in use on an iPhone Duo. The Android version is tested in Chrome's engine at common screen sizes, but not yet on a phone. Pagefold is an independent project and is not part of KOReader.
 
 ## Set up
 
-1. Open **[nhoelterhoff.github.io/pagefold](https://nhoelterhoff.github.io/pagefold/)** in Safari on the iPhone. It shows how to add Pagefold to the Home Screen. Open it from there, because iOS keeps its data separate from Safari.
+1. Open **[nhoelterhoff.github.io/pagefold](https://nhoelterhoff.github.io/pagefold/)** in Safari on the iPhone. It shows how to add Pagefold to the Home Screen. Open it from there, because iOS keeps its data separate from Safari. On Android, use Chrome and tap **Install**.
 2. Tap **Create a new library** if you start from nothing, or **Connect my library** if your e-reader already syncs with a repository. Copy the code and enter it on GitHub. This is the same GitHub App as on the e-reader, [KOReader GitHub Sync](https://github.com/apps/koreader-github-sync).
    - **Create** makes a private repository called `my-library`, with two guide books and a sample newspaper in `epubs/`, so an e-reader gets them too. If GitHub refuses, Pagefold opens GitHub's form with everything filled in.
    - **Connect** finds a repository you already chose for the app by itself and adds nothing to it. It warns you when the repository is public.
@@ -33,9 +33,13 @@ Your sign-in is stored on the phone. Books, notes and positions go directly betw
 | Tap the top right corner | Bookmark the page |
 | Hold a word, then drag | Highlight, add a note, copy or search |
 | Hold in the bottom right corner while dragging | Continue the highlight on the next page |
+| Go back, on Android | Close the menu, then the book. After a link in the book, return to where you were |
+
+Android uses swipes from both edges of the screen for back, so start page swipes nearer the middle there.
+
 - **Look closely:** hold a picture to open it on its own, then use two fingers or a double tap to enlarge it.
-- **Night mode** follows the iPhone's Light and Dark, or stays on or off.
-- **Text size and contrast** of the menus and the library follow the iPhone's settings. The book has its own text size.
+- **Night mode** follows the phone's light or dark look, or stays on or off.
+- **Text size and contrast** of the menus and the library follow the iPhone's settings; on Android, contrast does. The book has its own text size.
 - **Progress:** on the iPhone Duo's outer display, a line in the strip shows how far you are and where chapters start, next to the name of the chapter.
 - **One number at a time:** tap it to switch between time left in the chapter, time left in the book, page, percentage and nothing. The menu shows them all.
 - **Time left:** the library also shows how long each book takes. It starts from an average pace and learns yours from your page turns. Breaks and skimming do not count. Your pace stays on the phone.
@@ -44,7 +48,7 @@ Your sign-in is stored on the phone. Books, notes and positions go directly betw
 
 ## Staying up to date
 
-iOS gives web apps no background sync, so Pagefold catches up whenever it is on screen:
+iOS gives web apps no background sync, and Pagefold works the same on Android, so Pagefold catches up whenever it is on screen:
 
 - **On launch and on every return**, it fetches new books and the newest position. If the e-reader is ahead, the open book moves there, and **Go back** undoes it.
 - **While reading**, notes are pushed after five seconds and the position every two minutes, and again when you leave the app. Offline changes wait for the next connection.

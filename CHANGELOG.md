@@ -4,7 +4,10 @@ What is new for readers. Fixes go live as soon as they are ready, so the app can
 
 ## Unreleased
 
-- In the browser, sign in on GitHub's own page, without a code to type. The Home Screen app still uses the code.
+- In the browser, sign in on GitHub's own page, without a code to type. On an iPhone, the Home Screen app still uses the code.
+- **Pagefold is ready for Android phones.** The back gesture closes the menu or the book before it leaves the app, and after a link in a book it returns to where you were. Pagefold shows how to install it, with an Install button where Chrome allows it. It has not been tried on a real Android phone yet, so please report what is odd.
+- On iPhones turned sideways, a swipe from the right edge turns one page, not two.
+- With the phone sideways, Contents, Notes, Search and Go to are no longer covered by the settings in the menu.
 - Swiping from the edge of a page no longer changes the brightness or warmth by accident. Only a clearly vertical slide does.
 
 ## 0.0.1

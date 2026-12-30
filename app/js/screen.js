@@ -4,7 +4,7 @@
 // iOS 27.1 reports the strip as a safe area. Later versions leave it out of an installed app's page
 // instead. A page that asks for the full width gets it back, but iOS then sends touches in the strip to
 // the root element, without a click, so those are passed on to the buttons here.
-import { installed } from './setup.js';
+import { installed, onIPhone } from './device.js';
 
 const root = document.documentElement;
 const meta = document.querySelector('meta[name=viewport]');
@@ -34,7 +34,7 @@ export function foldAt() {
 const reported = () => parseFloat(getComputedStyle(probe).paddingRight) || 0;
 
 function leftOut() {
-  if (!installed() || reported()) return 0;
+  if (!onIPhone || !installed() || reported()) return 0;
   const { clientWidth: width, clientHeight: height } = root;
   const gap = screen.width - width;
   return screen.width <= 600 && height > width && gap >= 60 && gap <= 120 ? gap : 0;
@@ -133,7 +133,8 @@ export function watchScreen({ changed, swipe }) {
 
   let start = null;
   const lost = (event) => taken > 0 && [root, document.body, document].includes(event.target);
-  const inside = (event) => strip() > 0 && event.clientX >= root.clientWidth - strip();
+  // Without the buttons there, the page below handles its own swipes. Turned sideways, other iPhones have a wide edge too.
+  const inside = (event) => (hasRail() || taken > 0) && event.clientX >= root.clientWidth - strip();
   addEventListener('pointerdown', (event) => {
     start = event.isPrimary && !event.button && inside(event) ? { x: event.clientX, y: event.clientY, lost: lost(event) } : null;
   }, true);
