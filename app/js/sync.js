@@ -7,7 +7,7 @@
 // Files the Kindle writes are never changed.
 import { Session } from './auth.js';
 import { GitHub, GitHubError } from './github.js';
-import { GUIDES, guide } from './guides.js';
+import { GUIDES, PAPERS, guide } from './guides.js';
 import { gitBlobSha, randomId } from './hash.js';
 import { luaList, parseLua } from './lua.js';
 import { notesPath, renderNotes } from './notes.js';
@@ -72,25 +72,33 @@ export class Sync extends EventTarget {
     }
   }
 
-  /** Marks a library that was just created. The next sync puts the guides in, and goes on later if it is interrupted. */
-  async startLibrary() { await kv.set('seed', this.seed = GUIDES.map((g) => g.sha)); }
+  /** Marks a library that was just created. The next sync puts its first files in, and goes on later if it is interrupted. */
+  async startLibrary() { await kv.set('seed', this.seed = [...PAPERS, ...GUIDES.map((g) => g.sha)]); }
 
-  /** Adds each guide once. Whoever deletes or archives one later does not get it back. */
-  async addGuides() {
+  /** Adds each file and guide once. Whoever deletes or archives one later does not get it back. */
+  async addFirstFiles() {
     for (const id of [...this.seed]) {
       const { name } = guide(id) ?? {};
       if (name) {
         const data = new Uint8Array(await this.stored(id));
-        for (let attempt = 0; ; attempt++) {
-          try { await this.github.write(`epubs/${name}`, data, `Add ${name}`); break; } catch (error) {
-            if (error.status === 422) break; // it is there already
-            if (error.status !== 409 || attempt > 1) throw error; // GitHub is still busy with the last one
-            await new Promise((resolve) => { setTimeout(resolve, 1000); });
-          }
-        }
+        await this.addOnce(`epubs/${name}`, data);
         await this.adoptGuide(id, name, await gitBlobSha(data));
+      } else if (PAPERS.includes(id)) {
+        const response = await fetch(`library/${id}`);
+        if (!response.ok) throw new Error(`${id} could not be loaded`);
+        await this.addOnce(id, new Uint8Array(await response.arrayBuffer()));
       }
       await kv.set('seed', this.seed = this.seed.filter((s) => s !== id));
+    }
+  }
+
+  async addOnce(path, data) {
+    for (let attempt = 0; ; attempt++) {
+      try { await this.github.write(path, data, `Add ${basename(path)}`); return; } catch (error) {
+        if (error.status === 422) return; // it is there already
+        if (error.status !== 409 || attempt > 1) throw error; // GitHub is still busy with the last one
+        await new Promise((resolve) => { setTimeout(resolve, 1000); });
+      }
     }
   }
 
@@ -129,7 +137,7 @@ export class Sync extends EventTarget {
   async pass() {
     this.error = null;
     try {
-      await this.addGuides();
+      await this.addFirstFiles();
       const tree = await this.github.tree();
       this.remote = tree.filter((f) => /^(epubs|archive)\/.*\.epub$/i.test(f.path) || /^(metadata|notes)\//.test(f.path))
         .map(({ path, sha, size }) => ({ path, sha, size }));

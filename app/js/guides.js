@@ -7,5 +7,8 @@ export const GUIDES = [
   { sha: 'guide-sample', name: 'The Daily Edition - Sample.epub', file: 'guides/sample.epub', folder: 'guides' },
 ];
 
+/** What else a library that Pagefold creates starts with, so that people and AI agents find their way around. */
+export const PAPERS = ['README.md', 'AGENTS.md', 'CLAUDE.md'];
+
 /** Other books go by the SHA of their file, which never looks like this. */
 export const guide = (sha) => GUIDES.find((g) => g.sha === sha);

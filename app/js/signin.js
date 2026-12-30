@@ -58,14 +58,15 @@ export function signIn({ show, done, account, create = false, back, web = false,
     const github = new GitHub({ owner, repo, session: new Session(credentials) });
     const info = await github.info();
     if (!await github.canWrite()) throw new Error('read-only');
-    if (account) { await done({ ...credentials, owner: info.owner.login, repo: info.name }); return; }
+    const branch = info.default_branch ?? 'main';
+    if (account) { await done({ ...credentials, owner: info.owner.login, repo: info.name, branch }); return; }
     if (info.private === false && !openly) { askPublic(credentials, { owner: info.owner.login, repo: info.name }, made); return; }
     // Only an empty repository gets a first file, because neither app can list one without. Others stay as they are.
     const empty = await github.isEmpty();
     if (empty) {
       await github.addBooksFolder().catch((error) => { throw [403, 404].includes(error.status) ? new Error('read-only') : error; });
     }
-    await done({ ...credentials, owner: info.owner.login, repo: info.name }, made || (create && empty));
+    await done({ ...credentials, owner: info.owner.login, repo: info.name, branch }, made || (create && empty));
   }
 
   /** Books and notes belong in a private place. A new library has to be, for one from before it is a warning. */
