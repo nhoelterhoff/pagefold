@@ -47,23 +47,30 @@ function install(next) {
     h('button', { class: 'quiet', onclick: next }, 'Continue in the browser instead'));
 }
 
-function welcome(next, read, back) {
+/** The two ways to a library. Without `read` there is no third, because the person already reads without one. */
+function welcome({ create, connect, read, back }) {
+  const way = (name, title, detail, onclick, first) => h('button', { class: first ? 'way first' : 'way', onclick }, glyph(name), h('span', {}, h('strong', {}, title), h('small', {}, detail)));
   show({ step: 'welcome', title: 'Your books, on your iPhone', back,
-    lead: 'Read here, or on an e-reader with KOReader, and go on where you stopped on the other.' },
-  h('ul', { class: 'steps pictures' },
-    row('place', 'Starts where you stopped', 'It opens each book at the newest position from your e-reader.'),
-    row('note', 'Keeps your notes', 'Highlights and notes are saved to your own GitHub repository.'),
-    row('book', 'Works offline', 'Your books are on this phone. Changes are sent when you are back online.')),
-  h('div', { class: 'pair' }, h('button', { class: 'primary', onclick: read }, 'Start reading'), h('button', { class: 'button', onclick: next }, 'Connect GitHub')),
-  h('p', { class: 'fine' }, 'Two short guides are waiting inside. For your own books you need a free GitHub account, and for an e-reader the ', link(PLUGIN, 'KOReader plugin'), '.'));
+    lead: 'The same EPUBs here and on your e-reader, with your place and your notes.' },
+  way('add', 'Create a new library', 'Pagefold makes a private GitHub repository with a few guides in it.', create, true),
+  way('sync', 'Connect my library', 'A repository with your books, such as the one your e-reader uses.', connect),
+  h('p', { class: 'fine' }, 'You need a free GitHub account. E-readers use a ', link(PLUGIN, 'KOReader plugin'), '.'),
+  read && h('button', { class: 'quiet', onclick: read }, 'Read the guides without GitHub'));
 }
 
-/** Calls `finish` with a checked account, which it saves, or with null to read without one. `direct` skips the welcome. */
-export function setup(finish, account, direct) {
-  const connect = (back) => signIn({ show, account, back, done: finish });
-  if (account || direct) { connect(() => finish(null)); return; }
-  const start = (back) => welcome(() => connect(() => start(back)), () => finish(null), back);
-  if (onIPhone() && !installed()) {
+/**
+ * Calls `finish` with a checked account, which it saves, and whether its library was just created,
+ * or with null to read without one. `guest` is someone who already does.
+ */
+export function setup(finish, account, guest) {
+  const stop = () => finish(null);
+  if (account) { signIn({ show, account, back: stop, done: finish }); return; }
+  const start = (back) => {
+    const go = (create) => () => signIn({ show, create, back: () => start(back), done: finish });
+    welcome({ create: go(true), connect: go(false), read: !guest && stop, back });
+  };
+  if (guest) start(stop);
+  else if (onIPhone() && !installed()) {
     const first = () => install(() => start(first));
     first();
   } else start();

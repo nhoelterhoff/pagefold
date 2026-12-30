@@ -13,8 +13,11 @@ A reader for iPhone that shares its books, reading position and notes with KORea
 ## Set up
 
 1. Open **[nhoelterhoff.github.io/pagefold](https://nhoelterhoff.github.io/pagefold/)** in Safari on the iPhone. It shows how to add Pagefold to the Home Screen. Open it from there, because iOS keeps its data separate from Safari.
-2. Tap **Start reading** to look around. Two short guide books are inside, about reading and about setting up GitHub and an e-reader. They need no account, and your place and notes in them never leave the phone.
-3. Tap **Connect GitHub**, copy the code and enter it on GitHub. This is the same GitHub App as on the e-reader, [KOReader GitHub Sync](https://github.com/apps/koreader-github-sync), so a repository you already chose for it is found by itself. If you have none, **Create my library** makes a private one. If GitHub refuses that, Pagefold opens GitHub's form with everything filled in. It adds the `epubs/` folder itself.
+2. Tap **Create a new library** if you start from nothing, or **Connect my library** if your e-reader already syncs with a repository. Copy the code and enter it on GitHub. This is the same GitHub App as on the e-reader, [KOReader GitHub Sync](https://github.com/apps/koreader-github-sync).
+   - **Create** makes a private repository called `my-library`, with two guide books and a sample newspaper in `epubs/`, so an e-reader gets them too. If GitHub refuses, Pagefold opens GitHub's form with everything filled in.
+   - **Connect** finds a repository you already chose for the app by itself and adds nothing to it. It warns you when the repository is public.
+
+To look around first, tap **Read the guides without GitHub**. Your place and notes then stay on the phone, and move along if you create a library later.
 
 You can use a fine-grained token instead, with **Contents: Read and write** for only your reading repository. The app opens GitHub's form with the right values filled in.
 
@@ -50,7 +53,7 @@ iOS gives web apps no background sync, so Pagefold catches up whenever it is on 
 
 | Path in the reading repository | Use |
 | --- | --- |
-| `epubs/`, `archive/` | Read. Books in `epubs/` are downloaded for offline reading. Pagefold adds `epubs/README.md` when you connect a repository without that folder. |
+| `epubs/`, `archive/` | Read. Books in `epubs/` are downloaded for offline reading. An empty repository gets `epubs/README.md`, and a library created by Pagefold the guides, once. |
 | `metadata/progress/<EPUB blob SHA>/<device>.json` | Read from every device. Pagefold writes only its own file, in the plugin's format. |
 | `metadata/*.metadata.lua` | Read for the e-reader's highlights, and for its position when it does not share progress. |
 | `notes/<book>.iphone.md` | Written by Pagefold in the plugin's notes format. |

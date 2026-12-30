@@ -6,7 +6,7 @@ const SHELL = [
   ...['boot', 'main', 'setup', 'signin', 'auth', 'config', 'ui', 'screen', 'speech', 'access', 'picture', 'reader', 'sync', 'github', 'epub', 'zip', 'xpointer', 'notes', 'lua', 'hash', 'store', 'guides'].map((n) => `js/${n}.js`),
   ...['serif', 'sans'].flatMap((f) => ['400-normal', '400-italic', '700-normal', '700-italic'].map((v) => `fonts/noto-${f}-latin-${v}.woff2`)),
   'fonts/noto-serif-latin-ext-400-normal.woff2',
-  'guides/reading.epub', 'guides/library.epub',
+  'guides/reading.epub', 'guides/library.epub', 'guides/sample.epub',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
