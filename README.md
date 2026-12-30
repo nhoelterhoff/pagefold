@@ -71,7 +71,7 @@ KOReader stores positions as XPointers such as `/body/DocFragment[4]/body/p[10]/
 
 ## Publish your own copy
 
-Fork this repository, turn on Actions in the fork, and set **Settings → Pages → Source** to **GitHub Actions**. For sign-in with a code, deploy the relay with `npx wrangler deploy --config relay/wrangler.toml` after setting `ALLOWED_ORIGIN` to your site, and put its address in `app/js/config.js` and in the Content Security Policy in `app/index.html`. For signing in on GitHub's own page, also set `CALLBACK` there and in `config.js`, add the same address as a callback URL in the GitHub App, and store the app's client secret with `npx wrangler secret put CLIENT_SECRET --config relay/wrangler.toml`. Without a secret, set `WEB_SIGN_IN` to `false`. Signing in with a token works without the relay. Then run the **Publish** workflow once. After that, every push to `main` that changes `app/` publishes the site.
+Fork this repository, turn on Actions in the fork, and set **Settings → Pages → Source** to **GitHub Actions**. For sign-in with a code, deploy the relay with `npx wrangler deploy --config relay/wrangler.toml` after setting `SITES` to your site's address, and put its address in `app/js/config.js` and in the Content Security Policy in `app/index.html`. For signing in on GitHub's own page, also set `CALLBACK` in `config.js` to the same address, add it as a callback URL in the GitHub App, and store the app's client secret with `npx wrangler secret put CLIENT_SECRET --config relay/wrangler.toml`. Without a secret, set `WEB_SIGN_IN` to `false`. Signing in with a token works without the relay. Then run the **Publish** workflow once. After that, every push to `main` that changes `app/` publishes the site.
 
 ## Contribute
 

@@ -13,7 +13,9 @@ const FIELDS = ['device_code', 'user_code', 'verification_uri', 'expires_in', 'i
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('origin');
-    if (origin !== env.ALLOWED_ORIGIN) return new Response('Not allowed', { status: 403 });
+    // Each address of the app is also where GitHub sends people back to.
+    const site = env.SITES.split(/\s+/).find((address) => address && new URL(address).origin === origin);
+    if (!site) return new Response('Not allowed', { status: 403 });
     const headers = {
       'access-control-allow-origin': origin, vary: 'Origin', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
     };
@@ -35,7 +37,7 @@ export default {
       if (grants.length !== 1 || !/^[\w-]{20,512}$/.test(value)) return answer(400, { error: 'invalid_request' });
       // Tokens from a sign-in with a code to type are renewed without the secret, so they do not depend on it.
       if (grants[0] === 'code' || form.get('via') === 'web') {
-        if (!env.CLIENT_SECRET || !env.CALLBACK) return answer(501, { error: 'not_configured' });
+        if (!env.CLIENT_SECRET) return answer(501, { error: 'not_configured' });
         send.set('client_secret', env.CLIENT_SECRET);
       }
       if (grants[0] === 'device_code') send.set('grant_type', 'urn:ietf:params:oauth:grant-type:device_code');
@@ -45,7 +47,7 @@ export default {
         const verifier = form.get('code_verifier') ?? '';
         if (!/^[\w.~-]{43,128}$/.test(verifier)) return answer(400, { error: 'invalid_request' });
         send.set('code_verifier', verifier);
-        send.set('redirect_uri', env.CALLBACK);
+        send.set('redirect_uri', site);
       }
     } else if (pathname !== '/device') return answer(404, { error: 'not_found' });
 

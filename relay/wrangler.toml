@@ -7,8 +7,8 @@ workers_dev = true
 preview_urls = false
 
 [vars]
-ALLOWED_ORIGIN = "https://nhoelterhoff.github.io"
-CALLBACK = "https://nhoelterhoff.github.io/pagefold/" # the same as in the GitHub App's settings
+# Where Pagefold is published, separated by spaces, one per domain. Each is also a callback URL in the GitHub App's settings.
+SITES = "https://nhoelterhoff.github.io/pagefold/"
 CLIENT_ID = "Iv23lihcW2z8JC3FKa8c" # public: the GitHub App of githubsync.koplugin
 
 [observability]
