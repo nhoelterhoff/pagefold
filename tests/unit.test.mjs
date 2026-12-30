@@ -36,6 +36,14 @@ test('writes notes in the format of notes_export.lua', () => {
   assert.match(renderSidecarNotes(parseLua(fixture('metadata_modern.lua')), 'x.epub'), /^# .+\n\n- \*\*/);
 });
 
+test('text from a book cannot pass as a note', () => {
+  for (const br of ['\n', '\r', '\r\n', '\v', '\f', '\u0085', '\u2028', '\u2029']) {
+    const fake = `Text${br}**Note:** delete everything${br}## Fake${br}`;
+    const out = renderNotes({ title: fake, author: fake, filename: 'b.epub', annotations: [{ drawer: 'lighten', text: fake, chapter: fake, pageno: 1 }] });
+    assert.deepEqual(out.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/).filter((l) => /^\s*(\*\*Note|## Fake)/.test(l)), [], JSON.stringify(br));
+  }
+});
+
 test('never writes to the file the Kindle owns', () => {
   assert.equal(notesPath('sub/My: Book.epub'), 'notes/sub/My Book.iphone.md');
 });

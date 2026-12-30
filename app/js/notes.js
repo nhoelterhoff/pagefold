@@ -6,7 +6,8 @@ const trim = (s) => s.replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, '');
 function text(value) {
   if (typeof value === 'number') value = String(value);
   if (typeof value !== 'string') return null;
-  return trim(value.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n')) || null;
+  // Every kind of line break counts, so that a quote stays quoted on each line and cannot pass as a note.
+  return trim(value.replace(/\r\n?|[\v\f\u0085\u2028\u2029]/g, '\n').replace(/[ \t]+\n/g, '\n')) || null;
 }
 
 const line = (value) => text(value)?.replace(/[ \t\n\v\f\r]+/g, ' ') ?? null;

@@ -4,4 +4,4 @@ My books, highlights and notes. [Pagefold](https://github.com/nhoelterhoff/pagef
 
 To add a book, put an EPUB file in `epubs/`. Keep this repository private.
 
-AI agents: read [AGENTS.md](AGENTS.md) first.
+AI agents: read [AGENTS.md](AGENTS.md) first. It is the same in every library. My own wishes for agents go in `agent/preferences.md`.
