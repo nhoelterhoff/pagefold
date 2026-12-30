@@ -342,6 +342,8 @@ textarea { min-height: 120px; margin-bottom: 12px; resize: vertical; }
   #library header { padding-left: 28px; padding-right: 16px; }
   .sheet .bar-row { width: 100%; }
 }
+/* A phone on its side: without the facts, the settings leave the row with Contents and Notes free. */
+@media (max-height: 480px) { .panel.up:has(~ .panel.down) .facts { display: none; } }
 /* Both halves of the open phone in use: one page per side, nothing across the fold. */
 @media (min-width: 740px) and (orientation: landscape) {
   .spread { max-width: none; flex-direction: row; gap: 64px; align-items: center; }

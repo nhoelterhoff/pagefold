@@ -21,8 +21,8 @@ body:
   - type: input
     id: device
     attributes:
-      label: iPhone and iOS version
-      placeholder: iPhone Duo, inner display, iOS 27.3
+      label: Phone and system version
+      placeholder: iPhone Duo, inner display, iOS 27.3, or Pixel 10, Android 16
     validations:
       required: true
   - type: dropdown

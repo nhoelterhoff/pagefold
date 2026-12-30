@@ -1,4 +1,5 @@
 import { SOURCE } from './config.js';
+import { askInstall, canInstall, installed as onHomeScreen, onAndroid, onIPhone, PHONE, watchBack } from './device.js';
 import { Epub } from './epub.js';
 import { GitHub } from './github.js';
 import { GUIDES, guide } from './guides.js';
@@ -6,7 +7,7 @@ import { gitBlobSha, randomId } from './hash.js';
 import { renderNotes, stamp } from './notes.js';
 import { DEFAULTS, Reader } from './reader.js';
 import { busy, describeScreen, hasRail, watchScreen } from './screen.js';
-import { closeSetup, installed as onHomeScreen, setup } from './setup.js';
+import { closeSetup, setup } from './setup.js';
 import { followTextSize, guardLayer } from './access.js';
 import { showPicture } from './picture.js';
 import { Speaker, canSpeak } from './speech.js';
@@ -163,6 +164,7 @@ async function showLibrary() {
   $('#library').hidden = !$('#setup').hidden;
   $('#splash')?.remove();
   if (!$('#library').hidden) libraryRail();
+  watchForBack();
   measureBooks().catch(() => {});
 }
 
@@ -184,7 +186,7 @@ const syncedAt = () => {
   const today = last && last.toDateString() === new Date().toDateString();
   return last && last.toLocaleString([], today ? { timeStyle: 'short' } : { dateStyle: 'medium', timeStyle: 'short' });
 };
-const openFolder = (name) => () => { folder = name; showLibrary(); };
+const openFolder = (name) => () => { folder = name; watchForBack(); showLibrary(); };
 
 /** On the iPhone Duo the strip below the clock holds what is in the header elsewhere. */
 function libraryRail() {
@@ -246,12 +248,13 @@ function libraryMenu() {
   const item = (title, detail, onclick) => h('button', { onclick }, h('div', {}, title), detail ? h('small', {}, detail) : null);
   const { owner, repo } = sync.account ?? {};
   sheet('Settings', h('div', { class: 'list' },
-    item(`Night mode: ${{ auto: 'like the iPhone', true: 'on', false: 'off' }[settings.night]}`, 'Light text on black. Like the iPhone means it follows Light and Dark in iOS.', async () => {
+    item(`Night mode: ${{ auto: `like the ${PHONE}`, true: 'on', false: 'off' }[settings.night]}`, `Light text on black. Like the ${PHONE} means it follows ${onAndroid ? 'the dark theme of Android' : 'Light and Dark in iOS'}.`, async () => {
       await change('night', { auto: true, true: false, false: 'auto' }[settings.night]); libraryMenu();
     }),
     item(`Warm light: ${{ off: 'off', evening: 'in the evening', always: 'always' }[settings.warm]}`, 'Takes out blue light. In the evening means from 20:00 to 7:00.', async () => {
       await change('warm', { off: 'evening', evening: 'always', always: 'off' }[settings.warm]); libraryMenu();
     }),
+    onAndroid && !onHomeScreen() && item('Install Pagefold', 'Full screen, offline, and with an icon on your Home Screen', installFromMenu),
     item('How to turn pages and take notes', null, () => { closeLayer(); showGuide(); }),
     ...(!sync.account ? [item('Connect GitHub', 'For your own books, and to share your place and notes with an e-reader', () => { closeLayer(); connectGitHub(); })] : [
     item('Guide books', 'Reading, setting up GitHub, and a sample newspaper', showGuides),
@@ -263,11 +266,17 @@ function libraryMenu() {
     h('div', { class: 'item' }, h('small', {}, 'Pagefold is free and open source. ', link(SOURCE, 'Get help or see the code')), h('small', {}, describeScreen()))), 'Back to the library');
 }
 
+function installFromMenu() {
+  if (canInstall()) { askInstall(); return; }
+  dialog('Install Pagefold', h('p', {}, 'Open your browser’s menu, choose “Add to Home screen” or “Install app”, then tap “Install”. Your books and your place come along.'), [['OK', null, true]]);
+}
+
 /** Opens a form on GitHub, where the person writes and sends it. Fills in the device and nothing about the library. */
 function suggest() {
   // Newer versions of iOS report an old number as their own. The one of Safari is right, where it is given.
-  const ios = 'standalone' in navigator ? `iOS ${/Version\/([\d.]+)/.exec(navigator.userAgent)?.[1] ?? '(which version?)'}` : null;
-  const device = [ios, onHomeScreen() ? 'Home Screen app' : 'browser', describeScreen(), `Pagefold ${VERSION} (${COMMIT})`].filter(Boolean).join(', ');
+  const system = onAndroid ? `Android, ${/(?:SamsungBrowser|Firefox|Chrome)\/\d+/.exec(navigator.userAgent)?.[0] ?? 'which browser?'}`
+    : onIPhone ? `iOS ${/Version\/([\d.]+)/.exec(navigator.userAgent)?.[1] ?? '(which version?)'}` : null;
+  const device = [system, onHomeScreen() ? 'Home Screen app' : 'browser', describeScreen(), `Pagefold ${VERSION} (${COMMIT})`].filter(Boolean).join(', ');
   const open = (template) => () => window.open(`${SOURCE}/issues/new?${new URLSearchParams({ template, device })}`, '_blank', 'noopener,noreferrer');
   dialog('Suggest an improvement', h('div', {},
     h('p', {}, 'This opens a form on GitHub, where you write and send it. You need a free GitHub account.'),
@@ -305,7 +314,7 @@ function showGuide() {
     h('div', { class: 'zone menu' }, h('strong', {}, 'Menu'), h('small', {}, 'Tap the top or bottom edge'), h('small', {}, 'Slide along the left edge for brightness, the right for warmth')),
     h('div', { class: 'zone corner' }, glyph('place'), h('small', {}, 'Bookmark')),
     h('div', { class: 'zone previous' }, glyph('back'), h('small', {}, 'Back')),
-    h('div', { class: 'zone forward' }, glyph('next'), h('strong', {}, 'Next page'), h('small', {}, 'Tap here, or swipe'),
+    h('div', { class: 'zone forward' }, glyph('next'), h('strong', {}, 'Next page'), h('small', {}, onAndroid ? 'Tap here, or swipe from the middle' : 'Tap here, or swipe'),
       h('hr'), glyph('note'), h('strong', {}, 'Hold a word'), h('small', {}, 'Then drag to highlight or add a note')),
     h('div', { class: 'zone end' }, h('button', { class: 'primary' }, 'Start reading'))));
 }
@@ -316,6 +325,7 @@ let pushTimer;
 let moved = false; // has the reader turned a page since opening?
 
 async function openBook(book) {
+  let opened = false;
   try {
     toast('Opening…');
     const data = await sync.download(book.sha);
@@ -325,7 +335,9 @@ async function openBook(book) {
     const epub = await Epub.open(data);
     await sync.update(book.sha, (b) => { b.rel = book.rel; });
     current = book;
+    opened = true;
     moved = false;
+    followed = 0;
     view.hidden = false;
     $('#library').hidden = true;
     await reader.open(epub);
@@ -334,6 +346,7 @@ async function openBook(book) {
     // The saved position first, so the book opens at once, then whatever is newer elsewhere.
     const known = await sync.latestPosition(book.sha, record.position?.timestamp ?? 0, false);
     await reader.goTo(known ?? record.position ?? { progress: 0 });
+    if (current !== book) return; // left again meanwhile
     if (known) resumed(known);
     else $('#toast').hidden = true;
     reader.countPages();
@@ -341,12 +354,13 @@ async function openBook(book) {
     if (!await kv.get('guided')) showGuide();
     checkOtherDevices(known?.timestamp ?? record.position?.timestamp ?? 0);
   } catch (error) {
+    if (opened && current !== book) return; // left before it was open
     if (current) closeBook();
     toast(explain(error));
   }
 }
 
-const deviceName = (position) => (position.source === 'KOReader' ? 'your e-reader' : 'your other iPhone');
+const deviceName = (position) => (position.source === 'KOReader' ? 'your e-reader' : 'your other phone');
 
 function resumed(position, how = 'exact') {
   const message = `${how === 'approximate' ? 'Resumed near' : 'Resumed at'} ${percent(position.progress)} from ${deviceName(position)}`;
@@ -466,6 +480,7 @@ function readerRail(place, marked) {
 
 async function turn(direction) {
   moved = true;
+  followed = 0;
   if (direction > 0) measurePace();
   keepAwake();
   await (direction > 0 ? reader.next() : reader.previous());
@@ -617,7 +632,7 @@ const TABS = {
   Text: () => [
     stepper('Size', 'size', 12, 36, 1),
     stepper('Line spacing', 'line', 1.1, 2, 0.05),
-    choice('Font', 'font', [['serif', 'Serif'], ['sans', 'Sans'], ['system', 'New York'], ['book', 'Book']]),
+    choice('Font', 'font', [['serif', 'Serif'], ['sans', 'Sans'], !onAndroid && ['system', 'New York'], ['book', 'Book']].filter(Boolean)),
     choice('Alignment', 'align', [['auto', 'Auto'], ['justify', 'Justify'], ['left', 'Left']]),
     choice('Hyphenation', 'hyphens', [[true, 'On'], [false, 'Off']]),
   ],
@@ -703,7 +718,7 @@ function showNotes() {
   sheet('Highlights, notes and bookmarks', h('div', { class: 'list' }, all, items.length ? items.map((a) => h('button', {
     onclick: () => go(() => reader.goTo({ xpointer: a.pos0 ?? a.page, passage: a.pos0 && a.text, progress: a.fraction ?? 0 })),
   }, a.pos0 ? h('blockquote', {}, a.text ?? '') : h('div', {}, `Bookmark ${a.text ?? ''}`), a.note ? h('div', {}, a.note) : null,
-  h('small', {}, [a.kindle ? 'Kindle' : 'iPhone', a.chapter, a.datetime].filter(Boolean).join(' · '))))
+  h('small', {}, [a.kindle ? 'Kindle' : PHONE === 'iPhone' ? PHONE : 'Phone', a.chapter, a.datetime].filter(Boolean).join(' · '))))
     : h('p', { class: 'empty' }, 'Hold a word and drag to highlight. Tap the top right corner to bookmark a page.')));
 }
 
@@ -832,7 +847,7 @@ function readAloud() {
   speaker?.close();
   view.classList.add('speaking'); // makes room for the controls first, which can move the page
   reader.relayout();
-  speaker = new Speaker(reader, { changed: showSpeaker, silent: () => toast('iOS did not start the voice. Turn the volume up, then tap Play again.'), spoke: () => { moved = true; keepAwake(); }, rate: settings.rate });
+  speaker = new Speaker(reader, { changed: showSpeaker, silent: () => toast(onAndroid ? 'The voice did not start. Check that Android has one for this language, under text-to-speech.' : 'iOS did not start the voice. Turn the volume up, then tap Play again.'), spoke: () => { moved = true; keepAwake(); }, rate: settings.rate });
   speaker.play();
 }
 
@@ -879,7 +894,9 @@ function shareNotes() {
 /** Like KOReader: slide up or down along the left edge for brightness, along the right edge for warmth. Swipes that drift are not slides. */
 function slide(start, x, y) {
   const page = $('.clip').getBoundingClientRect();
-  start.edge ??= start.x < page.left + page.width / 10 ? 'left' : start.x > page.right - page.width / 10 ? 'right' : '';
+  // Android takes sideways movements at the very edge for back, so there is more room beside it.
+  const reach = Math.max(page.width / 10, onAndroid ? 72 - page.left : 0);
+  start.edge ??= start.x < page.left + reach ? 'left' : start.x > page.right - reach ? 'right' : '';
   if (!start.edge) return;
   if (!start.from) { // not sliding yet: only a clearly vertical movement starts it
     const [across, along] = [Math.abs(x - start.x), Math.abs(y - start.y)];
@@ -953,7 +970,7 @@ function gestures(surface) {
     if (Math.abs(dy) > 60) { if (dy > 0 || from.y > innerHeight * 0.75) showMenu(); return; }
     if (Math.hypot(dx, dy) > 14) return;
     const link = from.target.closest?.('[data-href]');
-    if (link) { moved = true; reader.follow(link); return; }
+    if (link) { moved = true; follow(link); return; }
     const annotation = reader.annotationAt(from.x, from.y);
     if (annotation) { annotationMenu(annotation); return; }
     if (from.y < innerHeight / 8 || from.y > innerHeight * 7 / 8) { showMenu(); return; }
@@ -965,6 +982,31 @@ function gestures(surface) {
   for (const type of ['touchmove', 'touchend']) surface.addEventListener(type, (event) => { if (event.cancelable) event.preventDefault(); }, { passive: false });
   // Holding a picture or a link must not start dragging it.
   for (const type of ['contextmenu', 'dragstart']) surface.addEventListener(type, (event) => event.preventDefault());
+}
+
+// ---- one step back --------------------------------------------------------------------------
+
+let watchForBack = () => {};
+let followed = 0; // length of the history after a link in the book, until a page is turned
+
+async function follow(link) {
+  const before = reader.history.length;
+  await reader.follow(link);
+  if (reader.history.length > before) followed = reader.history.length;
+}
+
+/** What Android's back gesture and the Escape key do now, or nothing where back leaves the app. */
+function wayBack() {
+  if (layer.childElementCount) {
+    const button = layer.querySelector('.scrim, .sheet .icon, .viewer .icon, .guide');
+    return button && (() => button.click());
+  }
+  if (!$('#setup').hidden) {
+    const button = $('#setup .back');
+    return button && (() => button.click());
+  }
+  if (current) return followed && followed === reader.history.length ? () => { followed = 0; reader.back(); } : closeBook;
+  return folder === 'archive' ? openFolder('epubs') : null;
 }
 
 // ---- start ---------------------------------------------------------------------------------
@@ -991,13 +1033,15 @@ async function start() {
   guardLayer(layer, [$('#library'), view, $('#rail'), $('#speaker')]);
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && layer.childElementCount) { layer.querySelector('.scrim')?.click(); return; }
+    if (event.key === 'Escape') { if (!onAndroid) wayBack()?.(); return; } // on Android it counts as back
     if (!current || layer.childElementCount || event.metaKey || event.ctrlKey) return;
     if (event.key === ' ' && event.target.closest?.('button')) return; // it presses the button
     if (['ArrowRight', 'PageDown', ' '].includes(event.key)) turn(1);
     else if (['ArrowLeft', 'PageUp'].includes(event.key)) turn(-1);
-    else if (event.key === 'Escape') closeBook();
   });
+
+  watchForBack = watchBack(wayBack);
+  for (const place of [layer, $('#setup'), view]) new MutationObserver(watchForBack).observe(place, { childList: true, attributeFilter: ['hidden'] });
 
   let redraw;
   sync.addEventListener('change', () => {
