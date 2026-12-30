@@ -788,6 +788,32 @@ test('pages are measured again when a font arrives late', async (t) => {
   assert.equal(counted.after, counted.right);
 });
 
+test('starts on a screen in the color it was left in, which matches the launch pictures', async (t) => {
+  const page = await visit(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await connect(page);
+  await synced(page);
+  assert.equal(await page.locator('#splash').count(), 0, 'it goes once the library is there');
+  await page.evaluate(() => { localStorage.look = JSON.stringify({ night: true, paper: '#000000' }); });
+  // The app never gets to start, so only the start screen shows.
+  await page.context().route('**/js/main.js', () => {});
+  await page.evaluate(async () => { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); for (const k of await caches.keys()) await caches.delete(k); });
+  await page.goto(base, { waitUntil: 'commit' });
+  await page.waitForSelector('#splash .mark');
+  const look = await page.evaluate(() => {
+    const box = document.querySelector('#splash .mark').getBoundingClientRect();
+    return [getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.body).backgroundColor, Math.round(box.left + box.width / 2 - innerWidth / 2), Math.round(box.top + box.height / 2 - innerHeight / 2)];
+  });
+  assert.deepEqual(look, ['rgb(0, 0, 0)', 'rgb(0, 0, 0)', 0, 0]);
+  const pictures = await page.evaluate(async () => Promise.all([...document.querySelectorAll('link[rel=apple-touch-startup-image]')].map(async (link) => {
+    const image = new Image();
+    image.src = link.href;
+    await image.decode();
+    const [width, height, scale] = link.media.match(/\d+/g).map(Number);
+    return image.naturalWidth === width * scale && image.naturalHeight === height * scale;
+  })));
+  assert.ok(pictures.length >= 28 && pictures.every(Boolean));
+});
+
 test('the library stays put while it is scrolled and synced', async (t) => {
   const many = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`epubs/Book ${i + 10}.epub`, Buffer.concat([sample, Buffer.from([i])])]));
   const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample, ...many }), t);

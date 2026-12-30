@@ -37,11 +37,9 @@ export function mergeAnnotations(a, b) {
 
 export class Sync extends EventTarget {
   async load() {
-    this.account = await kv.get('account');
-    this.device = await kv.get('device');
-    if (!this.device) await kv.set('device', this.device = randomId());
-    this.remote = await kv.get('remote') ?? [];
-    this.lastSync = await kv.get('lastSync') ?? null;
+    const [account, device, remote, lastSync] = await Promise.all(['account', 'device', 'remote', 'lastSync'].map((key) => kv.get(key)));
+    Object.assign(this, { account, device, remote: remote ?? [], lastSync: lastSync ?? null });
+    if (!device) await kv.set('device', this.device = randomId());
     if (this.account) this.useAccount();
     this.index();
   }
@@ -97,7 +95,7 @@ export class Sync extends EventTarget {
       await this.loadSidecars();
       await this.loadPositions();
       for (const book of this.library()) {
-        if (!await files.get(book.sha).then(Boolean)) { await this.download(book.sha); this.changed(); }
+        if (!await files.has(book.sha)) { await this.download(book.sha); this.changed(); }
       }
       await this.tidy();
       await kv.set('lastSync', this.lastSync = Date.now());
@@ -154,9 +152,9 @@ export class Sync extends EventTarget {
    * The Kindle's backup for a book, matched by file name as the plugin does. KOReader's own
    * checksum is no help: it keeps the first one when a sync replaces the EPUB.
    */
-  async sidecar(sha) {
+  async sidecar(sha, all = sidecars.all()) {
     const name = this.bySha.get(sha)?.name;
-    return (await sidecars.all()).filter((s) => s.name === name).sort((a, b) => b.time - a.time)[0] ?? null;
+    return (await all).filter((s) => s.name === name).sort((a, b) => b.time - a.time)[0] ?? null;
   }
 
   positionFiles(sha, listed) {
