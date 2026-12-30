@@ -66,6 +66,14 @@ export class Reader extends EventTarget {
     this.marks.setAttribute('aria-hidden', 'true');
     for (const name of ['highlight', 'noted', 'spoken', 'found', 'selection']) this.marks.append(Object.assign(document.createElement('div'), { className: name }));
     this.clip.prepend(this.marks);
+    // VoiceOver scrolls to what it reads next. That is a page turn here, or the page would stand between two.
+    this.clip.addEventListener('scroll', () => {
+      const { scrollLeft } = this.clip;
+      this.clip.scrollTo(0, 0);
+      if (!this.geometry || this.plate || scrollLeft < 1) return;
+      const { page, gap, cols } = this.geometry;
+      this.turnTo(this.page + Math.max(1, Math.round(scrollLeft / (cols * (page + gap)))));
+    });
     this.marked = {};
     this.flow = root.querySelector('.flow');
     this.sheet = document.head.appendChild(document.createElement('style'));

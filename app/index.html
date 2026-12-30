@@ -55,6 +55,7 @@
 <link rel="modulepreload" href="js/ui.js">
 <link rel="modulepreload" href="js/screen.js">
 <link rel="modulepreload" href="js/speech.js">
+<link rel="modulepreload" href="js/access.js">
 <link rel="modulepreload" href="js/picture.js">
 <link rel="modulepreload" href="js/reader.js">
 <link rel="modulepreload" href="js/sync.js">
@@ -73,6 +74,12 @@
 <section id="reader" hidden aria-label="Book">
   <div class="surface">
     <div class="clip"><div class="flow bk"></div></div>
+  </div>
+  <div class="spoken-only">
+    <button class="to-previous">Previous page</button>
+    <button class="to-next">Next page</button>
+    <button class="to-menu">Menu</button>
+    <p class="page-turned" role="status"></p>
   </div>
   <button class="ribbon" aria-label="Toggle bookmark"></button>
   <footer class="status"></footer>

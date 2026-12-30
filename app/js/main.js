@@ -6,6 +6,7 @@ import { renderNotes, stamp } from './notes.js';
 import { DEFAULTS, Reader } from './reader.js';
 import { busy, describeScreen, hasRail, watchScreen } from './screen.js';
 import { closeSetup, setup } from './setup.js';
+import { followTextSize, guardLayer } from './access.js';
 import { showPicture } from './picture.js';
 import { Speaker, canSpeak } from './speech.js';
 import { books, clearAll, files, kv, sidecars } from './store.js';
@@ -556,6 +557,7 @@ const systemDark = matchMedia('(prefers-color-scheme: dark)');
 const nightNow = () => (settings.night === 'auto' ? systemDark.matches : settings.night);
 
 function applySettings() {
+  followTextSize();
   document.documentElement.classList.toggle('night', nightNow());
   showWarmth();
   view.classList.toggle('no-footer', !settings.footer);
@@ -625,7 +627,7 @@ function showMenu() {
   $('#toast').hidden = true;
   const place = reader.location();
   layer.replaceChildren(
-    h('div', { class: 'scrim', onclick: closeLayer }),
+    h('button', { class: 'scrim', 'aria-label': 'Close menu', onclick: closeLayer }),
     h('nav', { class: 'panel up' },
       h('div', { class: 'bar-row' },
         icon('back', 'Back to library', closeBook),
@@ -708,7 +710,7 @@ function showSkim() {
     clearTimeout(timer);
     timer = setTimeout(() => { moved = true; reader.goToFraction(slider.value / 1000); }, 120);
   });
-  layer.replaceChildren(h('div', { class: 'scrim', onclick: closeLayer }), h('div', { class: 'panel down' }, h('div', { class: 'skim' }, label, slider)));
+  layer.replaceChildren(h('button', { class: 'scrim', 'aria-label': 'Close menu', onclick: closeLayer }), h('div', { class: 'panel down' }, h('div', { class: 'skim' }, label, slider)));
 }
 
 // ---- highlights and notes ------------------------------------------------------------------
@@ -951,9 +953,17 @@ async function start() {
   ]));
   gestures($('.surface'));
   $('.ribbon').addEventListener('click', toggleBookmark);
+  // For VoiceOver, which cannot use the tap zones.
+  const turned = (direction) => async () => { await turn(direction); $('.page-turned').textContent = facts(reader.location())[0]; };
+  $('.to-previous').addEventListener('click', turned(-1));
+  $('.to-next').addEventListener('click', turned(1));
+  $('.to-menu').addEventListener('click', showMenu);
+  guardLayer(layer, [$('#library'), view, $('#rail'), $('#speaker')]);
 
   document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && layer.childElementCount) { layer.querySelector('.scrim')?.click(); return; }
     if (!current || layer.childElementCount || event.metaKey || event.ctrlKey) return;
+    if (event.key === ' ' && event.target.closest?.('button')) return; // it presses the button
     if (['ArrowRight', 'PageDown', ' '].includes(event.key)) turn(1);
     else if (['ArrowLeft', 'PageUp'].includes(event.key)) turn(-1);
     else if (event.key === 'Escape') closeBook();
