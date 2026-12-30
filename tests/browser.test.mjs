@@ -788,6 +788,37 @@ test('pages are measured again when a font arrives late', async (t) => {
   assert.equal(counted.after, counted.right);
 });
 
+test('starts on a screen in the color it was left in, which matches the launch pictures', async (t) => {
+  const page = await visit(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await connect(page);
+  await synced(page);
+  assert.equal(await page.locator('#splash').count(), 0, 'it goes once the library is there');
+  // Without a saved copy of the app, and it never gets to start, so only the start screen shows.
+  const context = await page.context().browser().newContext({ serviceWorkers: 'block', viewport: { width: 466, height: 678 } });
+  t.after(() => context.close());
+  await context.addInitScript(() => { localStorage.look = JSON.stringify({ night: true, was: true, paper: '#000000' }); });
+  await context.route('**/js/main.js', () => {});
+  const start = await context.newPage();
+  await start.goto(base, { waitUntil: 'commit' });
+  await start.waitForSelector('#splash .mark');
+  const look = await start.evaluate(() => {
+    const box = document.querySelector('#splash .mark').getBoundingClientRect();
+    return [getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.body).backgroundColor, Math.round(box.left + box.width / 2 - innerWidth / 2), Math.round(box.top + box.height / 2 - innerHeight / 2)];
+  });
+  assert.deepEqual(look, ['rgb(0, 0, 0)', 'rgb(0, 0, 0)', 0, 0]);
+  const pictures = await start.evaluate(async () => Promise.all([...document.querySelectorAll('link[rel=apple-touch-startup-image]')].map(async (link) => {
+    const image = new Image();
+    image.src = link.href;
+    await image.decode();
+    const [width, height, scale] = link.media.match(/\d+/g).map(Number);
+    const context = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
+    context.drawImage(image, 0, 0);
+    const paper = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).join();
+    return image.naturalWidth === width * scale && image.naturalHeight === height * scale && paper === (link.media.includes('dark') ? '0,0,0' : '246,245,241');
+  })));
+  assert.ok(pictures.length >= 28 && pictures.every(Boolean));
+});
+
 test('the library stays put while it is scrolled and synced', async (t) => {
   const many = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`epubs/Book ${i + 10}.epub`, Buffer.concat([sample, Buffer.from([i])])]));
   const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample, ...many }), t);

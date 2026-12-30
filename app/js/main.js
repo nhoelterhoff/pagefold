@@ -6,7 +6,7 @@ import { DEFAULTS, Reader } from './reader.js';
 import { busy, describeScreen, hasRail, watchScreen } from './screen.js';
 import { closeSetup, setup } from './setup.js';
 import { Speaker, canSpeak } from './speech.js';
-import { books, clearAll, files, kv } from './store.js';
+import { books, clearAll, files, kv, sidecars } from './store.js';
 import { Sync } from './sync.js';
 import { glyph, h, icon, link } from './ui.js';
 
@@ -66,6 +66,7 @@ function explain(error) {
 function showSetup(account) {
   $('#library').hidden = true;
   $('#rail').replaceChildren();
+  $('#splash')?.remove();
   setup(async (checked) => {
     if (checked) {
       await sync.connect(checked);
@@ -107,18 +108,18 @@ let libraryRun = 0;
 const cards = new Map(); // what is on the shelf, to keep whatever did not change
 async function showLibrary() {
   const run = ++libraryRun;
-  const items = [];
-  for (const book of sync.library(folder)) {
-    const ready = Boolean(await files.get(book.sha));
+  const [stored, backups] = await Promise.all([files.keys().then((keys) => new Set(keys)), sidecars.all()]);
+  const items = await Promise.all(sync.library(folder).map(async (book) => {
+    const ready = stored.has(book.sha);
     const info = await describe(book.sha).catch(() => ({}));
-    const backup = ready ? await sync.sidecar(book.sha) : null;
+    const backup = ready ? await sync.sidecar(book.sha, backups) : null;
     const newest = [info.position, info.seen, backup && { timestamp: backup.time, progress: backup.progress }]
       .filter(Boolean).sort((a, b) => b.timestamp - a.timestamp)[0];
     const { timestamp: time = 0, progress } = newest ?? {};
     const left = ready && info.chars && !(progress >= 0.995) ? duration(info.chars * (1 - (progress ?? 0))) : '';
-    items.push({ book, ready, time, progress, left, author: info.author?.split('\n')[0], about: info.about,
-      url: coverUrl(book.sha, info.cover), title: info.title || book.name.replace(/\.epub$/i, '') });
-  }
+    return { book, ready, time, progress, left, author: info.author?.split('\n')[0], about: info.about,
+      url: coverUrl(book.sha, info.cover), title: info.title || book.name.replace(/\.epub$/i, '') };
+  }));
   if (run !== libraryRun || current) return;
   const header = libraryHeader();
   // Leave the books alone when nothing about them changed, so a sync never swallows a tap.
@@ -139,6 +140,7 @@ async function showLibrary() {
     $('.shelf').style.setProperty('--rows', Math.max(1, Math.ceil(others.length / 2)));
   }
   $('#library').hidden = !$('#setup').hidden;
+  $('#splash')?.remove();
   if (!$('#library').hidden) libraryRail();
   measureBooks().catch(() => {});
 }
@@ -530,6 +532,7 @@ function showWarmth() {
   // What iOS paints around the page is not under the filter, so it gets the finished colour.
   const paper = `#${(settings.night ? [0, 0, 0] : [246, 245, 241]).map((c, i) => Math.round((c * light[i]) / 255).toString(16).padStart(2, '0')).join('')}`;
   document.documentElement.style.background = paper;
+  try { localStorage.setItem('look', JSON.stringify({ night: settings.night, paper })); } catch { /* only the next start screen needs it */ }
   $('meta[name=theme-color]').content = paper;
 }
 
@@ -888,9 +891,9 @@ function gestures(surface) {
 // ---- start ---------------------------------------------------------------------------------
 
 async function start() {
-  await sync.load();
-  settings = { ...DEFAULTS, ...await kv.get('settings') };
-  pace = await kv.get('pace') ?? pace;
+  const [saved, known] = await Promise.all([kv.get('settings'), kv.get('pace'), sync.load()]);
+  settings = { ...DEFAULTS, ...saved };
+  pace = known ?? pace;
   applySettings();
   reader = new Reader($('.surface'), settings);
   reader.addEventListener('page', (e) => onPage(e.detail));
@@ -970,4 +973,9 @@ async function watchForUpdates() {
   registration = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => null);
 }
 
-start();
+start().catch((error) => {
+  const line = $('#splash p');
+  if (!line) throw error;
+  line.className = 'failed';
+  line.textContent = `Pagefold could not start: ${error.message}. Close it and open it again.`;
+});

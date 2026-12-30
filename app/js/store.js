@@ -26,6 +26,7 @@ async function run(store, mode, action) {
 
 const table = (name) => ({
   get: (key) => run(name, 'readonly', (s) => s.get(key)),
+  has: (key) => run(name, 'readonly', (s) => s.count(key)).then(Boolean), // without reading the value
   set: (key, value) => run(name, 'readwrite', (s) => s.put(value, key)),
   delete: (key) => run(name, 'readwrite', (s) => s.delete(key)),
   keys: () => run(name, 'readonly', (s) => s.getAllKeys()),

@@ -79,6 +79,14 @@ button { background: none; border: 0; padding: 0; border-radius: 0; cursor: poin
 
 /* The app's own parts. The limit keeps them out of the book, which may use the same class names. */
 @scope (:root) to (.flow) {
+/* ---- start: the same picture as in launch/, in the same place ---- */
+#splash { position: absolute; inset: 0; pointer-events: none; }
+#splash .mark { position: absolute; left: var(--middle, 50vw); top: 50vh; translate: -50% -50%; }
+/* Only when it takes unusually long. */
+#splash p { position: absolute; left: var(--middle, 50vw); top: calc(50vh + 76px); translate: -50%; margin: 0; width: max-content; max-width: 80vw; text-align: center; color: var(--soft); opacity: 0; animation: appear .3s 1.5s forwards; }
+#splash p.failed { color: var(--ink); animation: none; opacity: 1; }
+@keyframes appear { to { opacity: 1; } }
+
 .marks { position: absolute; top: 0; left: 0; }
 .marks i { position: absolute; }
 .marks .highlight i { background: var(--mark); }
