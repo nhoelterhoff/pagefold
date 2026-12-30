@@ -30,6 +30,30 @@ function charRect(node, offset) {
   return all[all.length - 1] ?? null;
 }
 
+/** Has the picture a white ground, which can take the page's colour? And is it black print on it, which can be inverted at night? */
+function groundOf(img) {
+  try {
+    const size = 48;
+    const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, size, size);
+    context.drawImage(img, 0, 0, size, size);
+    const { data } = context.getImageData(0, 0, size, size);
+    const total = size * size;
+    let [white, colored, edge] = [0, 0, 0];
+    for (let i = 0; i < total; i++) {
+      const [r, g, b] = data.subarray(i * 4, i * 4 + 3);
+      const [low, high] = [Math.min(r, g, b), Math.max(r, g, b)];
+      const [x, y] = [i % size, Math.floor(i / size)];
+      if (low > 235) { white++; if (x === 0 || y === 0 || x === size - 1 || y === size - 1) edge++; }
+      if (high - low > 30) colored++;
+    }
+    const paper = edge > (size - 1) * 4 * 0.85;
+    return { paper, ink: paper && white > total * 0.5 && colored < total * 0.02 };
+  } catch { return {}; }
+}
+
 export class Reader extends EventTarget {
   constructor(root, settings) {
     super();
@@ -135,6 +159,42 @@ export class Reader extends EventTarget {
     for (const [k, v] of Object.entries(vars)) this.flow.style.setProperty(k, v);
     this.flow.style.width = `${g.width}px`;
     this.root.classList.toggle('two', g.cols === 2);
+    if (this.plate) this.layoutPlate();
+  }
+
+  /** A cover or another page that is only a picture: as large as the screen allows, and centred.
+      The geometry stays that of the text, so page counts do not change. */
+  layoutPlate() {
+    const css = getComputedStyle(this.root);
+    const inset = (side) => parseFloat(css.getPropertyValue(`padding-${side}`)) || 0;
+    const [left, right] = [inset('left') + 6, inset('right') + (inset('right') >= 60 ? 0 : 6)];
+    const width = `${this.root.clientWidth - left - right}px`;
+    Object.assign(this.clip.style, { left: `${left}px`, width });
+    this.flow.style.width = width;
+    this.flow.classList.add('plate');
+  }
+
+  /** The picture, if a section has nothing else. */
+  findPlate() {
+    const pictures = [...this.body.querySelectorAll('img, svg')].filter((e) => !e.parentElement.closest('svg'));
+    return pictures.length === 1 && !this.texts[this.section].trim() ? pictures[0] : null;
+  }
+
+  /** Lets white grounds blend in, where nothing but the picture is in its block: the backing would hide highlights. */
+  blend(images) {
+    for (const img of images) {
+      if (!img.naturalWidth) continue;
+      const { paper, ink } = groundOf(img);
+      if (!paper) continue;
+      let block = img.parentElement;
+      while (block !== this.body && getComputedStyle(block).display === 'inline') block = block.parentElement;
+      if (!this.plate) {
+        if (block === this.body || !isBlank(block.textContent)) continue;
+        block.classList.add('backing');
+      }
+      img.classList.add('on-paper');
+      img.classList.toggle('ink', ink);
+    }
   }
 
   /** Page counts per layout, so folding back shows the same numbers at once. */
@@ -164,6 +224,7 @@ export class Reader extends EventTarget {
     this.flow.replaceChildren(copy);
     this.body = [...copy.children].find((e) => e.localName === 'body') ?? copy;
     this.section = index;
+    this.plate = this.findPlate();
     this.applyLayout();
     this.useCounts();
     const images = [...this.flow.querySelectorAll('img')];
@@ -172,6 +233,7 @@ export class Reader extends EventTarget {
       new Promise((resolve) => { setTimeout(resolve, 4000); }),
     ]);
     if (token !== this.token) return false;
+    this.blend(images);
     this.layout();
     this.flow.style.visibility = '';
     if (index + 1 < this.book.sections.length) this.prepare(index + 1).catch(() => {});
@@ -208,6 +270,7 @@ export class Reader extends EventTarget {
 
   columnOf(rect) {
     const { page, gap } = this.geometry;
+    if (this.plate) return 0;
     return Math.max(0, Math.floor((rect.left - this.flow.getBoundingClientRect().left + gap / 2) / (page + gap)));
   }
 

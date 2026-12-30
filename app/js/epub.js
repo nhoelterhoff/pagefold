@@ -131,7 +131,9 @@ export class Epub {
     });
     css = css.replace(/@font-face\s*\{[^}]*\}/gi, (rule) => { globals += rule; return ''; })
       .replace(/@page[^{]*\{[^}]*\}/gi, '')
-      .replace(/:root\b/g, 'html');
+      .replace(/:root\b/g, 'html')
+      // Pulled up or out, things would cover each other: the reader's line height is not the one the book was made for.
+      .replace(/(\bmargin(?:-[a-z-]+)?\s*:)([^;}]*)/gi, (_, name, value) => name + (/\(/.test(value) ? value : value.replace(/(^|\s)-\d*\.?\d+[a-z%]*/gi, (_all, space) => `${space}0`)));
     return { rules: css, globals };
   }
 
