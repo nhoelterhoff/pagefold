@@ -7,6 +7,7 @@
 - [ ] `npm test` passes
 - [ ] `BROWSER=webkit npm run test:browser` passes
 - [ ] Tried on an iPhone (model and iOS version), if the change is visible
+- [ ] A line in `CHANGELOG.md`, if readers can notice the change
 
 ## Notes
 
