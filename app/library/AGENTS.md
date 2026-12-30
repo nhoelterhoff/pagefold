@@ -13,10 +13,18 @@ This is a private reading library. Its owner reads the EPUBs in `epubs/` on an i
 | `highlights/` | Fuller export from the e-reader, with progress and status | Read |
 | `metadata/`, `stats/` | Data the apps use | Read |
 | `agent/` | Your own files, such as lists of what is done. The apps ignore it | Write |
+| `feeds.json`, `sent.json` | Feeds for the daily edition, and what it already delivered | Write, with the skill below |
 
 - **Never change, rename or delete anything in `notes/`, `highlights/`, `metadata/` or `stats/`.** The apps own these files and overwrite them.
 - **Never change or rename an EPUB that is already here.** The reading position belongs to its exact bytes, and its notes to its name. Add a corrected book under a new name.
 - **Ask before you remove or archive a book.** It then disappears from the e-reader too.
+
+## Skills
+
+They are in `.agents/skills/`. If your tool does not load them by itself, read the file when the task fits.
+
+- [`daily-edition`](.agents/skills/daily-edition/SKILL.md): collect newsletters, bookmarks, feeds or links, build an EPUB and push it. Also sets up the sources and the schedule.
+- [`handle-notes`](.agents/skills/handle-notes/SKILL.md): find new requests in the owner's notes, do them and record what is done.
 
 ## Add something to read
 

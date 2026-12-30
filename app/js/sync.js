@@ -73,7 +73,7 @@ export class Sync extends EventTarget {
   }
 
   /** Marks a library that was just created. The next sync puts its first files in, and goes on later if it is interrupted. */
-  async startLibrary() { await kv.set('seed', this.seed = [...PAPERS, ...GUIDES.map((g) => g.sha)]); }
+  async startLibrary() { await kv.set('seed', this.seed = [...PAPERS.keys(), ...GUIDES.map((g) => g.sha)]); }
 
   /** Adds each file and guide once. Whoever deletes or archives one later does not get it back. */
   async addFirstFiles() {
@@ -83,8 +83,8 @@ export class Sync extends EventTarget {
         const data = new Uint8Array(await this.stored(id));
         await this.addOnce(`epubs/${name}`, data);
         await this.adoptGuide(id, name, await gitBlobSha(data));
-      } else if (PAPERS.includes(id)) {
-        const response = await fetch(`library/${id}`);
+      } else if (PAPERS.has(id)) {
+        const response = await fetch(`library/${PAPERS.get(id)}`);
         if (!response.ok) throw new Error(`${id} could not be loaded`);
         await this.addOnce(id, new Uint8Array(await response.arrayBuffer()));
       }
