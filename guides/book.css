@@ -10,3 +10,4 @@ figure { margin: 1.1em 0; text-align: center; break-inside: avoid; }
 svg { width: 100%; height: auto; }
 figcaption { font-size: .8em; margin-top: .4em; }
 .whole { white-space: nowrap; }
+a { text-decoration: underline; }
