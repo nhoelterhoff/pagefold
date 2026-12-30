@@ -686,8 +686,16 @@ test('uses the strip beside the clock on the iPhone Duo', async (t) => {
   await touchStrip(page, 'Books');
   await open(page);
   const page0 = await firstWords(page);
+  const line = () => page.evaluate(() => {
+    const [bar, done] = [...document.querySelectorAll('#rail .bar, #rail .bar i')].map((e) => e.getBoundingClientRect().height);
+    return { bar, done, chapter: document.querySelector('#rail .chapter').textContent, numbers: document.querySelectorAll('#rail .metric b').length };
+  });
+  const line0 = await line();
+  assert.ok(line0.bar > 150 && line0.numbers === 1, JSON.stringify(line0));
   await touchStrip(page, 'Next page');
   await page.waitForTimeout(200);
+  const line1 = await line();
+  assert.ok(line1.done > line0.done && line1.chapter, JSON.stringify(line1));
   const page1 = await firstWords(page);
   assert.notEqual(page1, page0);
   await touchStrip(page, 'Next page', -120); // a swipe that starts at the edge
