@@ -902,6 +902,48 @@ test('uses the strip beside the clock on the iPhone Duo', async (t) => {
   await page.waitForFunction(() => document.documentElement.clientWidth === 466 && document.querySelector('html.taken.rail'));
 });
 
+test('a tap at the very right turns the page on every screen', async (t) => {
+  const github = () => mockGitHub({ [`epubs/${NAME}`]: sample });
+  const forward = async (page, act, where) => {
+    const before = await firstWords(page);
+    await act();
+    await page.waitForTimeout(250);
+    assert.notEqual(await firstWords(page), before, where);
+  };
+  // What iOS does with a touch in the strip that it left out of the page.
+  const lost = (page, x, y) => page.evaluate(([clientX, clientY]) => {
+    for (const type of ['pointerdown', 'pointerup']) document.documentElement.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, clientX, clientY }));
+  }, [x, y]);
+
+  const outer = await duo(github(), t);
+  await open(outer);
+  const menu = await outer.evaluate(() => { const { top, height } = document.querySelector('#rail [aria-label="Menu"]').getBoundingClientRect(); return top + height / 2; });
+  await forward(outer, () => outer.touchscreen.tap(465, menu), 'beside the menu button');
+  await forward(outer, () => outer.touchscreen.tap(465, 120), 'below the clock');
+  await forward(outer, () => outer.touchscreen.tap(465, 300), 'on the progress line');
+  await forward(outer, () => lost(outer, 465, menu), 'beside the menu button, sent to the root');
+  await forward(outer, () => lost(outer, 465, 120), 'below the clock, sent to the root');
+  await touchStrip(outer, 'Menu');
+  await outer.waitForSelector('.panel.up');
+  const covered = await firstWords(outer);
+  await lost(outer, 465, 120);
+  await outer.waitForTimeout(250);
+  assert.equal(await firstWords(outer), covered, 'nothing turns behind a menu');
+
+  const inner = await visit(github(), t, { standalone: true, isMobile: true, viewport: { width: 867, height: 669 }, screenWidth: 466 });
+  await connect(inner);
+  await synced(inner);
+  await lost(inner, 900, 300); // does nothing in the library
+  await open(inner);
+  await forward(inner, () => inner.touchscreen.tap(866, 300), 'the edge of the open Duo');
+  await forward(inner, () => lost(inner, 900, 300), 'the strip beside the open Duo\'s page');
+
+  const plain = await phone(github(), t);
+  await open(plain);
+  const { width, height } = plain.viewportSize();
+  await forward(plain, () => plain.touchscreen.tap(width - 1, height / 2), 'the edge of a phone');
+});
+
 test('quick taps turn pages and nothing moves the app', async (t) => {
   const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
   await open(page);

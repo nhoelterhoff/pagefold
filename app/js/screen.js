@@ -146,8 +146,8 @@ async function regain(again) {
 }
 const regainSoon = () => { [300, 900, 1800, 3000].forEach((wait, i) => setTimeout(regain, wait, i % 2 === 1)); };
 
-/** `changed` runs when the strip comes or goes, `swipe` for a sideways swipe that starts in it. */
-export function watchScreen({ changed, swipe }) {
+/** `changed` runs when the strip comes or goes, `swipe` for a sideways swipe that starts in it, `tap` for a tap there beside its buttons. */
+export function watchScreen({ changed, swipe, tap }) {
   document.body.append(probe);
   if (onIPhone) {
     document.body.append(tall);
@@ -168,11 +168,13 @@ export function watchScreen({ changed, swipe }) {
   fit(changed);
 
   let start = null;
-  const lost = (event) => taken > 0 && [root, document.body, document].includes(event.target);
+  // Something of the app covers the whole page, so only a touch in the strip ends up here. That can also happen
+  // while the page has not asked for the strip, as on the unfolded iPhone Duo.
+  const lost = (event) => [root, document.body, document].includes(event.target);
   // Without the buttons there, the page below handles its own swipes. Turned sideways, other iPhones have a wide edge too.
-  const inside = (event) => (hasRail() || taken > 0) && event.clientX >= root.clientWidth - strip();
+  const inside = (event) => lost(event) || ((hasRail() || taken > 0) && event.clientX >= root.clientWidth - strip());
   addEventListener('pointerdown', (event) => {
-    start = event.isPrimary && !event.button && inside(event) ? { x: event.clientX, y: event.clientY, lost: lost(event) } : null;
+    start = event.isPrimary && !event.button && inside(event) ? { x: event.clientX, y: event.clientY, lost: lost(event), beside: event.target.id === 'rail' } : null;
   }, true);
   addEventListener('pointercancel', () => { start = null; }, true);
   addEventListener('pointerup', (event) => {
@@ -185,18 +187,20 @@ export function watchScreen({ changed, swipe }) {
       addEventListener('click', swallow, { capture: true, once: true });
       setTimeout(() => removeEventListener('click', swallow, true), 60);
       swipe(dx < 0 ? 1 : -1);
-    } else if (from.lost && Math.hypot(dx, dy) <= 14) press(from);
+    } else if (Math.hypot(dx, dy) <= 14 && (from.lost ? !press(from) : from.beside)) tap();
   }, true);
   // Without this, iOS would also pan the page or wait for a second tap.
   for (const type of ['touchmove', 'touchend']) addEventListener(type, (event) => { if (lost(event) && event.cancelable) event.preventDefault(); }, { capture: true, passive: false });
 }
 
-/** The topmost button at this point, found by its place because iOS does not look for it. */
+/** Presses the topmost button at this point, found by its place because iOS does not look for it. False if there is none. */
 function press({ x, y }) {
   const layer = document.querySelector('#layer');
   const top = layer.childElementCount ? layer : document.querySelector('#rail');
-  [...top.querySelectorAll('button, .scrim, .panel, .sheet, .guide')].reverse().find((element) => {
+  const found = [...top.querySelectorAll('button, .scrim, .panel, .sheet, .guide')].reverse().find((element) => {
     const box = element.getBoundingClientRect();
     return box.width && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
-  })?.click();
+  });
+  found?.click();
+  return Boolean(found);
 }
