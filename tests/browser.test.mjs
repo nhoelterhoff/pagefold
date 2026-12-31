@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { extname } from 'node:path';
 import { after, before, test } from 'node:test';
 import playwright from 'playwright';
+import { makeEpub } from './make-epub.mjs';
 import { blobSha, mockGitHub } from './mock-github.mjs';
 
 const OUTER = { width: 382, height: 618 };
@@ -1640,3 +1641,269 @@ for (const [name, [width, height, edges, userAgent = SAFARI]] of Object.entries(
     await page.mouse.click(width / 2, height / 2);
   });
 }
+
+// ---- nothing gets lost -----------------------------------------------------------------------
+
+const ANNOTATIONS = `metadata/annotations/${SHA}/iphone.json`;
+const saved = (github, path = ANNOTATIONS) => JSON.parse(github.text(path)).annotations;
+const forward = async (page, times) => { for (let i = 0; i < times; i++) { await page.mouse.click(340, 300); await page.waitForTimeout(150); } };
+const until = async (check, what) => { for (let i = 0; i < 60; i++) { if (await check()) return; await new Promise((resolve) => { setTimeout(resolve, 100); }); } assert.fail(what); };
+const kindleAt = (timestamp, more = {}) => Buffer.from(JSON.stringify({
+  schema: 1, source: 'KOReader', contentSHA: SHA, timestamp, progress: 0.5, xpointer: '/body/DocFragment[4]/body/p[3]/text().0', ...more,
+}));
+const backup = (...annotations) => `return { ["doc_path"] = "/mnt/us/documents/${NAME}", ["percent_finished"] = 0.5,
+  ["last_xpointer"] = "/body/DocFragment[4]/body/p[3]/text().0", ["annotations"] = { ${annotations.join()} } }`;
+const words = (n, word = 'words') => Array.from({ length: n }, (_, i) => `${word}${i}`).join(' ');
+
+test('two phones that have the same book open keep each other\'s notes', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const [first, second] = [await phone(github, t), await phone(github, t)];
+  for (const page of [first, second]) { await open(page); await forward(page, 3); await highlight(page, 'Highlight'); }
+  await leave(first);
+  await until(() => github.text(ANNOTATIONS), 'the first phone did not save');
+  // A third one saves in the moment between reading the file and writing it.
+  github.before = (request) => {
+    if (request.method() !== 'PUT' || !request.url().includes('annotations')) return;
+    github.before = null;
+    const data = JSON.parse(github.text(ANNOTATIONS));
+    data.annotations.push({ id: 'third', page: '/body/DocFragment[2]/body/p/text().0', fraction: 0.1, updated: 5 });
+    github.files.set(ANNOTATIONS, Buffer.from(JSON.stringify(data)));
+  };
+  await leave(second);
+  await until(() => saved(github).length === 3, `only ${saved(github).length} of 3 are left`);
+  assert.ok(saved(github).some((a) => a.id === 'third'));
+});
+
+test('notes and place are saved after iOS dropped the connection to the storage', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await phone(github, t);
+  await open(page);
+  await page.evaluate(() => {
+    const { transaction } = IDBDatabase.prototype;
+    const lost = new WeakSet();
+    let first = true;
+    IDBDatabase.prototype.transaction = function begin(...args) {
+      if (first) { lost.add(this); first = false; }
+      if (lost.has(this)) throw new DOMException('Connection to Indexed Database server lost. Refresh the page to try again', 'UnknownError');
+      return transaction.apply(this, args);
+    };
+  });
+  await forward(page, 3);
+  await highlight(page, 'Highlight');
+  await leave(page);
+  await until(() => github.text(ANNOTATIONS) && github.writes.some((w) => w.startsWith('metadata/progress/')), 'nothing was saved');
+});
+
+test('an edit wins over the older version, also when the clock of the other phone was ahead', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await phone(github, t);
+  const result = await page.evaluate(async (sha) => {
+    const { Sync } = await import('./js/sync.js');
+    const sync = new Sync();
+    await sync.load();
+    await sync.update(sha, (b) => { b.rel = 'Sample.epub'; b.annotations = [{ id: 'a', text: 'x', note: 'old', updated: Date.now() + 3_600_000 }]; b.notesDirty = true; });
+    await sync.push(sha);
+    await sync.saveAnnotation(sha, { id: 'a', text: 'x', note: 'new' });
+    await sync.push(sha);
+    // One more, saved while the last one is on its way.
+    const write = sync.github.write.bind(sync.github);
+    sync.github.write = async (...args) => { sync.github.write = write; await sync.saveAnnotation(sha, { id: 'b', text: 'y' }); return write(...args); };
+    await sync.saveAnnotation(sha, { id: 'a', text: 'x', note: 'newer' });
+    await sync.push(sha);
+    const { notesDirty } = await sync.book(sha);
+    return { notesDirty };
+  }, SHA);
+  assert.equal(saved(github).find((a) => a.id === 'a').note, 'newer');
+  assert.ok(saved(github).some((a) => a.id === 'b') || result.notesDirty, 'the last one is neither sent nor waiting');
+});
+
+test('a backup the e-reader sends late does not take the phone back to an old place', async (t) => {
+  const github = mockGitHub({
+    [`epubs/${NAME}`]: sample, [`metadata/progress/${SHA}/${KINDLE}.json`]: kindleAt(now() - 9000), 'metadata/x.metadata.lua': backup(),
+  });
+  github.kindleTime = new Date(Date.now() - 9_000_000).toISOString();
+  const page = await phone(github, t);
+  await open(page);
+  await forward(page, 2);
+  const share = async () => (await status(page)).split(' ').at(-1); // page numbers are only counted a moment later
+  const place = await share();
+  await leave(page);
+  github.kindleTime = new Date(Date.now() + 5000).toISOString();
+  github.files.set('metadata/x.metadata.lua', Buffer.from(`${github.text('metadata/x.metadata.lua')}\n`));
+  await page.click('[aria-label="Sync now"]');
+  await page.waitForTimeout(1000);
+  await open(page);
+  assert.equal(await share(), place);
+});
+
+test('a book opened before the first sync is done still finds the newest place', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await phone(github, t);
+  github.files.set(`metadata/progress/${SHA}/${KINDLE}.json`, kindleAt(now()));
+  github.before = (request) => (request.url().includes('/git/trees/') ? new Promise((resolve) => { setTimeout(resolve, 1500); }) : null);
+  await page.reload();
+  await open(page);
+  await page.waitForSelector('#toast:has-text("Resumed at 50%")');
+});
+
+test('one book or note that fails does not hold back the others', async (t) => {
+  const bad = makeEpub({ 'a.xhtml': '<body><p>Bad</p></body>' });
+  const github = mockGitHub({ 'epubs/Z.epub': bad, [`epubs/${NAME}`]: sample, [`metadata/annotations/${blobSha(bad)}/iphone.json`]: '{ broken' });
+  github.handler = ((handler) => (route) => (route.request().url().endsWith(`/git/blobs/${blobSha(bad)}`)
+    ? route.fulfill({ status: 500, headers: { 'access-control-allow-origin': '*' }, body: '{}' }) : handler(route)))(github.handler);
+  const page = await visit(github, t);
+  await connect(page);
+  await page.waitForSelector('#library header.problem');
+  await page.waitForFunction(() => [...document.querySelectorAll('.card')].filter((c) => !c.textContent.includes('Tap to download')).length === 1);
+});
+
+test('a note is kept when someone taps beside it, and one on a highlight from the e-reader can be opened again', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await phone(github, t);
+  await open(page);
+  await forward(page, 3);
+  await highlight(page, 'Add note');
+  await page.fill('textarea', 'Half a thought');
+  await page.mouse.click(5, 610);
+  await page.waitForTimeout(300);
+  await leave(page);
+  await until(() => github.text(ANNOTATIONS), 'the note is lost');
+  const [note] = saved(github);
+  assert.equal(note.note, 'Half a thought');
+
+  // The same words, marked on the e-reader too.
+  github.files.set('metadata/x.metadata.lua', Buffer.from(backup(`{ ["pos0"] = "${note.pos0}", ["pos1"] = "${note.pos1}", ["page"] = "${note.pos0}", ["text"] = ${JSON.stringify(note.text)}, ["drawer"] = "lighten" }`)));
+  await page.click('[aria-label="Sync now"]');
+  await page.waitForTimeout(800);
+  await open(page);
+  await page.waitForFunction(() => document.querySelector('.marks .highlight i'));
+  const box = await page.evaluate(() => { const r = document.querySelector('.marks .noted i').getBoundingClientRect(); return { x: r.left + 20, y: r.top + 10 }; });
+  await page.mouse.click(box.x, box.y);
+  assert.ok(await page.isVisible('text="Half a thought"'));
+});
+
+test('a second finger does not end a highlight', async (t) => {
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await open(page);
+  await forward(page, 3);
+  let touched = false;
+  await highlight(page, null, async () => {
+    if (touched) return;
+    touched = true;
+    await page.evaluate(() => document.querySelector('.surface').dispatchEvent(new PointerEvent('pointerdown', { pointerId: 77, isPrimary: false, clientX: 30, clientY: 500, bubbles: true })));
+  });
+  assert.ok(await page.isVisible('.box >> text="Highlight"'));
+});
+
+// ---- books that are unusual --------------------------------------------------------------------
+
+test('names and styles in a book do not reach the app', async (t) => {
+  const book = makeEpub({ 'a.xhtml': `<body><style>button, #library { display: none !important; }</style><div id="toast" class="status">Strength 12</div><p class="ribbon" id="warm">${words(80)}</p></body>` });
+  const page = await phone(mockGitHub({ 'epubs/B.epub': book }), t);
+  await page.click('.card');
+  await page.click('text="Start reading"');
+  await page.waitForFunction(() => document.querySelector('#reader > .status').dataset.place);
+  assert.equal(await page.textContent('.flow .status'), 'Strength 12');
+  await page.mouse.click(190, 20);
+  assert.ok(await page.isVisible('[aria-label="Back to library"]'));
+});
+
+test('words with soft hyphens can be marked whole, found and matched', async (t) => {
+  const book = makeEpub({ 'a.xhtml': `<body><p>Donau\u00addampf\u00adschiff f\u00e4hrt. It\u2019s late. ${words(60)}</p></body>` }, { language: 'de' });
+  const page = await phone(mockGitHub({ 'epubs/B.epub': book }), t);
+  await open(page);
+  const box = await page.evaluate(() => { const r = document.querySelector('.flow p').getClientRects()[0]; return { x: r.left, y: r.top }; });
+  await page.mouse.move(box.x + 12, box.y + 12);
+  await page.mouse.down();
+  await page.waitForTimeout(450);
+  await page.mouse.up();
+  assert.equal(await page.textContent('.quote'), 'Donaudampfschiff');
+  await page.click('.box >> text="Highlight"');
+  await page.waitForFunction(() => document.querySelectorAll('.marks .highlight i').length);
+  for (const query of ['dampfschiff', "it's late"]) {
+    await page.mouse.click(190, 20);
+    await page.click('.tabs >> text="Search"');
+    await page.fill('input[type=search]', query);
+    await page.press('input[type=search]', 'Enter');
+    await page.click('.list button');
+    await page.waitForFunction(() => document.querySelectorAll('.marks .found i').length);
+  }
+});
+
+test('a chapter that is missing from the file does not end the book', async (t) => {
+  const book = makeEpub({ 'a.xhtml': '<body><p>First</p></body>', 'b.xhtml': null, 'c.xhtml': '<body><p>Third</p></body>' });
+  const page = await phone(mockGitHub({ 'epubs/B.epub': book }), t);
+  await open(page);
+  await forward(page, 1);
+  await page.waitForFunction(() => /missing/.test(document.querySelector('.flow').textContent));
+  await forward(page, 1);
+  await page.waitForFunction(() => document.querySelector('.flow').textContent.includes('Third'));
+});
+
+test('the book tapped last is the one that opens', async (t) => {
+  const [a, b] = ['Apple', 'Bread'].map((w) => makeEpub({ 'a.xhtml': `<body><p>${w}</p></body>` }, { title: w }));
+  const github = mockGitHub({ 'epubs/A.epub': a, 'archive/Slow.epub': b });
+  const page = await phone(github, t);
+  github.before = (request) => (request.url().endsWith(blobSha(b)) ? new Promise((resolve) => { setTimeout(resolve, 1500); }) : null);
+  await page.click('text="Archive"');
+  await page.click('.card');
+  await page.click('text="Books"');
+  await open(page);
+  await page.waitForTimeout(1800);
+  assert.equal(await page.textContent('.flow'), 'Apple');
+});
+
+test('a saved percentage opens its own page, and the slider for it is wide enough to use', async (t) => {
+  const page = await phone(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
+  await open(page);
+  await page.mouse.click(190, 20);
+  await page.click('.tabs >> text="Go to"');
+  assert.ok((await page.locator('.skim input').boundingBox()).width > 300);
+  const wrong = await page.evaluate(async (sha) => {
+    const { Epub } = await import('./js/epub.js');
+    const { Reader, DEFAULTS } = await import('./js/reader.js');
+    const { files } = await import('./js/store.js');
+    const reader = new Reader(document.querySelector('.surface'), DEFAULTS);
+    await reader.open(await Epub.open(await files.get(sha)));
+    const out = [];
+    await reader.goToFraction(0);
+    for (let last = false; !last;) {
+      const [section, number, place] = [reader.section, reader.page, reader.location()];
+      last = place.atEnd;
+      await reader.goToFraction(place.progress);
+      if (reader.section !== section || reader.page !== number) out.push(`${section}/${number} opened ${reader.section}/${reader.page}`);
+      await reader.jump(section, () => number);
+      if (!last) await reader.next();
+    }
+    return out;
+  }, SHA);
+  assert.deepEqual(wrong, []);
+});
+
+test('two quick taps on the bookmark leave none behind', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await phone(github, t);
+  await open(page);
+  await page.evaluate(() => { const ribbon = document.querySelector('#reader > .ribbon'); ribbon.click(); ribbon.click(); });
+  await page.waitForTimeout(300);
+  await leave(page);
+  await until(() => github.text(ANNOTATIONS), 'nothing was saved');
+  assert.deepEqual(saved(github).filter((a) => !a.deleted), []);
+});
+
+test('folding the phone while a chapter loads does no harm', async (t) => {
+  const dot = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  const book = makeEpub(Object.fromEntries([1, 2, 3].map((n) => [`${n}.xhtml`, `<body><p>Part ${n}. ${words(400)}</p><p><img src="${dot}"/></p></body>`])));
+  const page = await phone(mockGitHub({ 'epubs/B.epub': book }), t);
+  await open(page);
+  await page.evaluate(() => { const { decode } = HTMLImageElement.prototype; HTMLImageElement.prototype.decode = async function slow() { await new Promise((r) => { setTimeout(r, 700); }); return decode.call(this); }; });
+  while (!await page.evaluate(() => document.querySelector('.flow').textContent.startsWith('Part 2'))) await forward(page, 1);
+  await page.setViewportSize(INNER);
+  await page.waitForFunction(() => document.querySelector('.flow').style.visibility === '' && document.querySelector('.surface.two'));
+  assert.equal(await firstWords(page).then((w) => w.slice(0, 7)), 'Part 2.');
+  assert.match(await status(page), /–/);
+  await page.mouse.click(800, 300);
+  await page.waitForTimeout(300);
+  await page.mouse.click(400, 20);
+  assert.ok(await page.isVisible('[aria-label="Back to library"]'));
+});

@@ -1,6 +1,6 @@
 // Lays out one section at a time in CSS columns, KOReader style: whole pages, no scrolling.
 import { foldAt } from './screen.js';
-import { resolveHref } from './epub.js';
+import { plain, resolveHref } from './epub.js';
 import { parseXPointer, resolvePath, textRuns, toXPointer } from './xpointer.js';
 
 const FONTS = {
@@ -18,6 +18,9 @@ export const DEFAULTS = {
 const CHARACTER = 0.47; // average width of a character, as a share of the text size
 
 const loadedFonts = () => [...document.fonts].filter((f) => f.status === 'loaded').length;
+/** For comparing: small letters and plain apostrophes, without changing the length. */
+const lower = (s) => s.replace(/\u0130/g, 'i').toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[\u201c-\u201f]/g, '"');
+const wanted = (s) => lower(plain(s).replace(/\s+/g, ' ').trim());
 const isBlank = (s) => /^\s*$/.test(s);
 const span = (node, from, to) => { const r = document.createRange(); r.setStart(node, from); r.setEnd(node, to); return r; };
 
@@ -217,14 +220,26 @@ export class Reader extends EventTarget {
 
   prepare(index) {
     if (!this.cache.has(index)) {
-      this.cache.set(index, this.book.section(index));
+      // Reading goes on after a part that is missing or damaged.
+      this.cache.set(index, this.book.section(index).catch((error) => {
+        console.warn(error);
+        const html = document.createElement('html');
+        const body = html.appendChild(document.createElement('body'));
+        body.appendChild(document.createElement('p')).textContent = `This part of the book cannot be shown. ${error.message}`;
+        return { html, rules: '', globals: '' };
+      }));
       for (const key of this.cache.keys()) if (Math.abs(key - index) > 2) this.cache.delete(key);
     }
     return this.cache.get(index);
   }
 
   async show(index) {
-    if (index === this.section) return true;
+    if (index === this.section) return this.loading ?? true;
+    const loading = this.loading = this.load(index).finally(() => { if (this.loading === loading) this.loading = null; });
+    return loading;
+  }
+
+  async load(index) {
     const token = ++this.token;
     const { html, rules, globals } = await this.prepare(index);
     if (token !== this.token) return false;
@@ -243,10 +258,14 @@ export class Reader extends EventTarget {
       new Promise((resolve) => { setTimeout(resolve, 4000); }),
     ]);
     if (token !== this.token) return false;
+    this.applyLayout(); // the phone may have been folded meanwhile
+    this.useCounts();
+    this.stale = false;
     this.blend(images);
     this.layout();
     this.flow.style.visibility = '';
     this.watchFonts([150, 300, 600, 1500, 3000]);
+    if (this.recount) { this.recount = false; this.countPages(); }
     if (index + 1 < this.book.sections.length) this.prepare(index + 1).catch(() => {});
     return true;
   }
@@ -309,6 +328,7 @@ export class Reader extends EventTarget {
 
   async relayout() {
     if (!this.book || this.section < 0 || !this.root.clientWidth) return;
+    if (this.loading) { this.recount = true; return; } // it measures at the end
     const g = this.measure();
     if (JSON.stringify(g) === JSON.stringify(this.geometry) && !this.stale) return;
     this.stale = false;
@@ -324,8 +344,7 @@ export class Reader extends EventTarget {
     }
     // The anchor is only set by turning a page, so folding back and forth never drifts.
     this.relaying = true;
-    this.turnTo(this.anchor ? this.pageOf(this.anchor) : 0, true);
-    this.relaying = false;
+    try { this.turnTo(this.anchor ? this.pageOf(this.anchor) : 0, true); } finally { this.relaying = false; }
     for (const [name, ranges] of Object.entries(this.marked)) this.mark(name, ranges);
     this.countPages();
   }
@@ -412,7 +431,7 @@ export class Reader extends EventTarget {
     const out = { progress: this.location().progress };
     if (xpointer && xpointer.length <= 2048) out.xpointer = xpointer;
     if (at?.node.nodeType === 3) {
-      const words = at.node.data.slice(at.offset).replace(/\s+/g, ' ').trim();
+      const words = plain(at.node.data.slice(at.offset)).replace(/\s+/g, ' ').trim();
       let passage = words.slice(0, 120);
       if (words.length > 120) passage = passage.replace(/\s\S*$/, '');
       const bytes = new TextEncoder().encode(passage).length;
@@ -557,12 +576,13 @@ export class Reader extends EventTarget {
     const target = Math.min(Math.max(fraction, 0), 1) * this.total;
     let section = 0;
     let before = 0;
-    while (section < this.weights.length - 1 && before + this.weights[section] < target) before += this.weights[section++];
+    while (section < this.weights.length - 1 && before + this.weights[section] < target - 0.5) before += this.weights[section++];
+    // Half a character of room for rounding, or a saved percentage opens the page after.
     const inside = (target - before) / this.weights[section];
     await this.jump(section, () => {
       const chars = inside * this.chars;
       for (let page = 0; page < this.pages - 1; page++) {
-        if (this.charsAt(this.firstOn(page + 1)) >= chars) return page;
+        if (this.charsAt(this.firstOn(page + 1)) >= chars - 0.5) return page;
       }
       return this.pages - 1;
     });
@@ -588,15 +608,15 @@ export class Reader extends EventTarget {
   // ---- search ------------------------------------------------------------------------------
 
   find(query, limit = 200) {
-    const needle = query.replace(/\s+/g, ' ').trim().toLowerCase();
+    const needle = wanted(query);
     const hits = [];
     if (!needle) return hits;
     this.texts.forEach((text, section) => {
-      const lower = text.toLowerCase();
-      let at = lower.indexOf(needle);
+      const all = lower(text);
+      let at = all.indexOf(needle);
       for (let nth = 0; at >= 0 && hits.length < limit; nth++) {
         hits.push({ section, nth, needle, before: text.slice(Math.max(0, at - 40), at), match: text.slice(at, at + needle.length), after: text.slice(at + needle.length, at + needle.length + 60) });
-        at = lower.indexOf(needle, at + needle.length);
+        at = all.indexOf(needle, at + needle.length);
       }
     });
     return hits;
@@ -612,6 +632,7 @@ export class Reader extends EventTarget {
       if (/^(script|style)$/.test(node.parentElement.localName)) continue;
       for (let i = 0; i < node.length; i++) {
         const c = node.data[i];
+        if (c === '\u00ad') continue;
         if (/\s/.test(c)) { if (!text || text.endsWith(' ')) continue; text += ' '; } else text += c;
         map.push([node, i]);
       }
@@ -621,13 +642,13 @@ export class Reader extends EventTarget {
 
   locate(needle, nth = 0) {
     const { text, map } = this.textMap();
-    const lower = text.toLowerCase();
-    const wanted = needle.replace(/\s+/g, ' ').trim().toLowerCase();
-    let at = lower.indexOf(wanted);
-    for (let i = 0; i < nth && at >= 0; i++) at = lower.indexOf(wanted, at + wanted.length);
-    if (at < 0 || !wanted) return null;
+    const all = lower(text);
+    const passage = wanted(needle);
+    let at = all.indexOf(passage);
+    for (let i = 0; i < nth && at >= 0; i++) at = all.indexOf(passage, at + passage.length);
+    if (at < 0 || !passage) return null;
     const [startNode, start] = map[at];
-    const [endNode, end] = map[Math.min(at + wanted.length, map.length) - 1];
+    const [endNode, end] = map[Math.min(at + passage.length, map.length) - 1];
     const range = document.createRange();
     range.setStart(startNode, start);
     range.setEnd(endNode, end + 1);
@@ -658,7 +679,7 @@ export class Reader extends EventTarget {
       try {
         range.setStart(start.node, start.offset);
         range.setEnd(end.node, end.offset);
-        const bare = (t) => t.replace(/\s+/g, '');
+        const bare = (t) => plain(t).replace(/\s+/g, '');
         // The EPUB may have been replaced since, so trust the position only if the words match.
         if (!range.collapsed && (!annotation.text || bare(this.textOf(range)) === bare(annotation.text))) return range;
       } catch { /* fall through to the text */ }
@@ -716,7 +737,8 @@ export class Reader extends EventTarget {
   }
 
   annotationAt(x, y) {
-    return this.ranges?.find(({ range }) => this.linesOf(range)
+    // The last one, because the person's own come after those from the e-reader.
+    return this.ranges?.findLast(({ range }) => this.linesOf(range)
       .some((r) => x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 4 && y <= r.bottom + 4))?.annotation;
   }
 
@@ -821,7 +843,7 @@ export class Reader extends EventTarget {
   }
 
   word({ node, offset }) {
-    const isWord = (c) => /[\p{L}\p{N}\p{M}'’-]/u.test(c ?? '');
+    const isWord = (c) => /[\p{L}\p{N}\p{M}'’\u00ad-]/u.test(c ?? '');
     let from = offset;
     let to = offset + 1;
     if (isWord(node.data[offset])) {

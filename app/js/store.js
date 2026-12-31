@@ -7,13 +7,16 @@ function open() {
     request.onupgradeneeded = () => {
       for (const name of ['kv', 'files', 'books', 'sidecars']) request.result.createObjectStore(name);
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      request.result.onclose = () => { opening = null; };
+      resolve(request.result);
+    };
     request.onerror = () => { opening = null; reject(request.error); };
   });
   return opening;
 }
 
-async function run(store, mode, action) {
+async function attempt(store, mode, action) {
   const db = await open();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(store, mode);
@@ -22,6 +25,15 @@ async function run(store, mode, action) {
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);
   });
+}
+
+/** iOS can drop the connection while the app is in the background. A new one works, and doing any of this twice does no harm. */
+async function run(...work) {
+  try { return await attempt(...work); } catch (error) {
+    if (error?.name === 'QuotaExceededError') throw error;
+    opening = null;
+    return attempt(...work);
+  }
 }
 
 const table = (name) => ({

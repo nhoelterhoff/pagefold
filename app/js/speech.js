@@ -1,4 +1,6 @@
 // Reads the book aloud with the voices the browser offers, sentence by sentence.
+import { plain } from './epub.js';
+
 const synth = globalThis.speechSynthesis;
 export const canSpeak = Boolean(synth && globalThis.SpeechSynthesisUtterance);
 
@@ -59,7 +61,7 @@ export class Speaker {
   setRate(rate) { this.rate = rate; if (this.playing) this.speak(); this.changed(); }
 
   skip(step) {
-    this.at = Math.min(Math.max(0, this.at + step), this.sentences.length - 1);
+    this.at = Math.max(0, Math.min(this.at + step, this.sentences.length - 1));
     if (this.playing) this.speak(); else this.show();
   }
 
@@ -107,7 +109,7 @@ export class Speaker {
     clearTimeout(this.timer);
     const wait = stoppedAt + PAUSE - performance.now();
     if (wait > 0) { this.timer = setTimeout(() => { if (token === this.token) this.say(token, again); }, wait); return; }
-    const utterance = new SpeechSynthesisUtterance(this.sentences[this.at].toString().replace(/\s+/g, ' ').trim());
+    const utterance = new SpeechSynthesisUtterance(plain(this.sentences[this.at].toString()).replace(/\s+/g, ' ').trim());
     const voice = voiceFor(this.reader.book.language);
     if (voice) utterance.voice = voice;
     utterance.lang = voice?.lang ?? (this.reader.book.language || 'en-US');
