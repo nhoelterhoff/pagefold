@@ -4,6 +4,7 @@ What is new for readers. Fixes go live as soon as they are ready, so the app can
 
 ## Unreleased
 
+- **See how many days in a row you have read.** The new tab “Stats” in the library counts days on your e-reader and your phone together, and shows the book you are closest to finishing. The days on the e-reader need its reading statistics in your library, which the KOReader plugin uploads.
 - In the browser, sign in on GitHub's own page, without a code to type. On an iPhone, the Home Screen app still uses the code.
 - **Pagefold is ready for Android phones.** The back gesture closes the menu or the book before it leaves the app, and after a link in a book it returns to where you were. Pagefold shows how to install it, with an Install button where Chrome allows it. It has not been tried on a real Android phone yet, so please report what is odd.
 - With iOS 27.3, the page behind a note stays as it is when the keyboard opens.

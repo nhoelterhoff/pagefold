@@ -13,6 +13,7 @@ import { followTextSize, guardLayer } from './access.js';
 import { showPicture } from './picture.js';
 import { Speaker, canSpeak } from './speech.js';
 import { COMMIT, DATE, VERSION } from './version.js';
+import { summarize } from './stats.js';
 import { books, clearAll, files, kv, sidecars } from './store.js';
 import { Sync } from './sync.js';
 import { glyph, h, icon, link } from './ui.js';
@@ -132,7 +133,7 @@ async function shelfItem(book, stored, backups) {
     .filter(Boolean).sort((a, b) => b.timestamp - a.timestamp)[0];
   const { timestamp: time = 0, progress } = newest ?? {};
   const left = ready && info.chars && !(progress >= 0.995) ? duration(info.chars * (1 - (progress ?? 0))) : '';
-  return { book, ready, time, progress, left, author: info.author?.split('\n')[0], about: info.about,
+  return { book, ready, time, progress, left, rest: info.chars * (1 - (progress ?? 0)) || 0, author: info.author?.split('\n')[0], about: info.about,
     url: coverUrl(book.sha, info.cover), title: info.title || book.name.replace(/\.epub$/i, '') };
 }
 
@@ -141,14 +142,16 @@ const cards = new Map(); // what is on the shelf, to keep whatever did not chang
 async function showLibrary() {
   const run = ++libraryRun;
   const [stored, backups] = await Promise.all([files.keys().then((keys) => new Set(keys)), sidecars.all()]);
-  const items = await Promise.all(sync.library(folder).map((book) => shelfItem(book, stored, backups)));
+  const items = await Promise.all(sync.library(folder === 'stats' ? 'epubs' : folder).map((book) => shelfItem(book, stored, backups)));
+  const days = folder === 'stats' && await sync.days();
   if (run !== libraryRun || current) return;
   const header = libraryHeader();
   // Leave the books alone when nothing about them changed, so a sync never swallows a tap.
   const guest = !sync.account && folder === 'epubs';
   const drawn = JSON.stringify([folder, guest, Boolean(sync.running) && !items.length, items]);
   const shelf = $('.shelf');
-  if (shelf?.dataset.drawn === drawn) $('#library header').replaceWith(header);
+  if (folder === 'stats') showStats(header, days, items);
+  else if (shelf?.dataset.drawn === drawn) $('#library header').replaceWith(header);
   else {
     const reading = folder === 'epubs' ? items.filter((i) => i.ready && i.progress > 0 && i.progress < 0.995).sort((a, b) => b.time - a.time)[0] : null;
     const others = items.filter((i) => i !== reading);
@@ -167,6 +170,35 @@ async function showLibrary() {
   if (!$('#library').hidden) libraryRail();
   watchForBack();
   measureBooks().catch(() => {});
+}
+
+/** One big number, the last seven days, and the book that takes the least time to finish. */
+function showStats(header, days, items) {
+  const near = items.filter((i) => i.ready && i.left && i.progress >= 0.01).sort((a, b) => a.rest - b.rest)[0];
+  const stats = days && summarize(days);
+  const drawn = JSON.stringify([stats, near, Boolean(sync.running) && !days]);
+  if ($('.stats')?.dataset.drawn === drawn) { $('#library header').replaceWith(header); return; }
+  const top = $('.stats')?.scrollTop ?? 0;
+  $('#library').replaceChildren(header, h('div', { class: 'stats', 'data-drawn': drawn }, !stats
+    ? h('p', { class: 'empty' }, sync.running ? 'Counting your reading days…' : 'Your reading days appear here after the next sync.')
+    : [streakOf(stats), h('div', { class: 'more' },
+      near && h('button', { class: 'near', onclick: () => openBook(near.book) },
+        h('small', {}, 'Closest to the end'), h('strong', {}, near.title), meter(near.progress), h('small', {}, `${near.left} left`)),
+      h('dl', {}, [['Longest streak', stats.longest], [`Read in ${new Date().toLocaleDateString('en-GB', { month: 'long' })}`, stats.month]]
+        .map(([name, n]) => h('div', {}, h('dt', {}, name), h('dd', {}, dayCount(n))))))]));
+  $('.stats').scrollTop = top;
+}
+
+const dayCount = (n) => `${n} ${n === 1 ? 'day' : 'days'}`;
+
+function streakOf({ streak, today, week }) {
+  const word = (day, weekday) => new Date(`${day}T12:00`).toLocaleDateString('en-GB', { weekday });
+  const next = today ? 'You have read today.' : streak ? `Read today to make it ${streak + 1}.` : 'Read today to start.';
+  return h('section', { class: 'streak' }, h('b', {}, String(streak)), h('span', {}, `${streak === 1 ? 'day' : 'days'} in a row`),
+    h('ol', { 'aria-label': 'The last seven days' }, week.map(({ day, read }, i) => h('li', {
+      class: read ? 'read' : i === 6 ? 'open' : '', 'aria-label': `${word(day, 'long')}: ${read ? 'read' : i === 6 ? 'not yet' : 'not read'}`,
+    }, h('i'), h('small', {}, word(day, 'narrow'))))),
+    h('p', {}, next));
 }
 
 /** For someone who reads without GitHub. One element, so drawing the library again leaves it alone. */
@@ -196,6 +228,7 @@ function libraryRail() {
   $('#rail').replaceChildren(
     item('book', 'Books', openFolder('epubs'), { 'aria-pressed': String(folder === 'epubs') }),
     item('archive', 'Archive', openFolder('archive'), { 'aria-pressed': String(folder === 'archive') }),
+    item('stats', 'Stats', openFolder('stats'), { 'aria-pressed': String(folder === 'stats') }),
     h('span', { class: 'gap' }),
     !sync.account ? item('sync', 'Connect', connectGitHub, { 'aria-label': 'Connect GitHub' }) : item('sync', sync.running ? 'Syncing…' : sync.lastSync && new Date(sync.lastSync).toDateString() === new Date().toDateString() ? syncedAt() : 'Sync',
       () => sync.refresh(), { 'aria-label': 'Sync now', disabled: Boolean(sync.running) }),
@@ -207,7 +240,7 @@ function libraryHeader() {
     : syncedAt() ? `Synced ${syncedAt()}` : 'Not synced yet';
   return h('header', { class: sync.error ? 'problem' : '' },
     h('div', { class: 'bar-row' },
-      h('div', { class: 'places', role: 'tablist' }, [['epubs', 'Books'], ['archive', 'Archive']].map(([name, label]) => h('button', {
+      h('div', { class: 'places', role: 'tablist' }, [['epubs', 'Books'], ['archive', 'Archive'], ['stats', 'Stats']].map(([name, label]) => h('button', {
         role: 'tab', 'aria-selected': String(folder === name), onclick: openFolder(name),
       }, label))),
       sync.account && icon('sync', 'Sync now', () => sync.refresh(), { disabled: Boolean(sync.running) }),
@@ -1007,7 +1040,7 @@ function wayBack() {
     return button && (() => button.click());
   }
   if (current) return followed && followed === reader.history.length ? () => { followed = 0; reader.back(); } : closeBook;
-  return folder === 'archive' ? openFolder('epubs') : null;
+  return folder === 'epubs' ? null : openFolder('epubs');
 }
 
 // ---- start ---------------------------------------------------------------------------------

@@ -6,6 +6,7 @@ export const blobSha = (data) => createHash('sha1').update(`blob ${Buffer.byteLe
 export function mockGitHub(initial) {
   const files = new Map(Object.entries(initial).map(([k, v]) => [k, Buffer.from(v)]));
   const state = { files, writes: [], asked: [], creates: false, accepted: false, public: false, failOn: null, tokens: new Set(), offline: false, readOnly: false, expired: false, valid: null, allowed: false, relay: [], repos: ['me/library'], kindleTime: '2026-12-01T10:00:00Z' };
+  state.commits = []; // of positions, newest first
   let pending;
   state.text = (path) => files.get(path)?.toString();
   state.handler = async (route) => {
@@ -42,6 +43,10 @@ export function mockGitHub(initial) {
     if (rest.startsWith('/git/blobs/')) {
       const data = [...files.values()].find((d) => blobSha(d) === rest.split('/').pop());
       return data ? route.fulfill({ status: 200, headers, body: data }) : json({}, 404);
+    }
+    if (rest === '/commits' && new URL(request.url()).searchParams.get('path') === 'metadata/progress') {
+      const { page, since = '' } = Object.fromEntries(new URL(request.url()).searchParams);
+      return json(state.commits.filter((c) => c.commit.author.date >= since).slice((page - 1) * 100, page * 100));
     }
     if (rest === '/commits') return json([{ commit: { committer: { date: state.kindleTime } } }]);
     if (rest.startsWith('/contents/')) {

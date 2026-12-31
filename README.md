@@ -44,6 +44,7 @@ Android uses swipes from both edges of the screen for back, so start page swipes
 - **One number at a time:** tap it to switch between time left in the chapter, time left in the book, page, percentage and nothing. The menu shows them all.
 - **Time left:** the library also shows how long each book takes. It starts from an average pace and learns yours from your page turns. Breaks and skimming do not count. Your pace stays on the phone.
 - **Read aloud:** the speaker in the menu reads from the current page with the phone's own voice, marks each sentence and turns the pages. iOS may stop it when the phone is locked.
+- **Stats:** the third tab of the library shows how many days in a row you have read, on the e-reader and the phone together, and the book you are closest to finishing. A day counts with a minute of reading on the e-reader, or once your place on the phone is saved on GitHub.
 - **Share:** send a quote with its source from the highlight menu, or all highlights and notes of a book as a Markdown file from **Notes**.
 
 ## Staying up to date
@@ -62,6 +63,7 @@ iOS gives web apps no background sync, and Pagefold works the same on Android, s
 | `README.md`, `AGENTS.md`, `CLAUDE.md`, `.agents/skills/`, `.claude/skills/` | Written once, only to a library created by Pagefold, from [`app/library/`](app/library). They tell AI agents how to add books, make a daily edition and act on your notes. For a library you already have, copy them over yourself; [`guides.js`](app/js/guides.js) says what goes where. |
 | `metadata/progress/<EPUB blob SHA>/<device>.json` | Read from every device. Pagefold writes only its own file, in the plugin's format. |
 | `metadata/*.metadata.lua` | Read for the e-reader's highlights, and for its position when it does not share progress. |
+| `stats/statistics.sqlite3` | Read for the days you read on the e-reader. The days on the phone come from the dates of Pagefold's own commits. |
 | `notes/<book>.iphone.md` | Written by Pagefold in the plugin's notes format. |
 | `metadata/annotations/<EPUB blob SHA>/iphone.json` | Written by Pagefold: its highlights with exact positions. |
 
