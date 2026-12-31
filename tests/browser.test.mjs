@@ -899,11 +899,17 @@ const touchStrip = (page, label, dx = 0) => page.evaluate(([name, move]) => {
 test('uses the strip beside the clock on the iPhone Duo', async (t) => {
   const page = await duo(mockGitHub({ [`epubs/${NAME}`]: sample }), t);
   assert.equal(await page.evaluate(() => document.documentElement.clientWidth), 466);
-  assert.ok(await page.evaluate(() => document.querySelector('#rail').getBoundingClientRect().top >= 172), 'the clock stays clear');
+  // iOS moves the clock down to 239 for a timer and music, without telling the page.
+  const clear = () => page.evaluate(() => {
+    const boxes = [...document.querySelectorAll('#rail button')].map((b) => b.getBoundingClientRect());
+    return boxes.length >= 4 && boxes.every((box, i) => box.top >= 248 && box.height >= 44 && box.bottom <= innerHeight - 10 && box.top >= (boxes[i - 1]?.bottom ?? 0));
+  });
+  assert.ok(await clear(), 'every button of the library is clear of the clock');
   await touchStrip(page, 'Archive');
   await page.waitForSelector('.empty:has-text("archive appear here")');
   await touchStrip(page, 'Books');
   await open(page);
+  assert.ok(await clear(), 'every button of the book is clear of the clock');
   const page0 = await firstWords(page);
   const line = () => page.evaluate(() => {
     const [bar, done] = [...document.querySelectorAll('#rail .bar, #rail .bar i')].map((e) => e.getBoundingClientRect().height);

@@ -1,5 +1,5 @@
 // The iPhone Duo's screen. iOS keeps a strip on the right for the clock, 84 points wide. Only its top is
-// in use, so the app puts buttons and progress in the rest.
+// in use, also with a timer or music there, so the app puts buttons and progress in the rest.
 //
 // iOS 27.1 reports the strip as a safe area. Later versions leave it out of an installed app's page
 // instead. A page that asks for the full width gets it back, but iOS then sends touches in the strip to
