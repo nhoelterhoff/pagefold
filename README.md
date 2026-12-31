@@ -59,7 +59,7 @@ iOS gives web apps no background sync, and Pagefold works the same on Android, s
 
 | Path in the reading repository | Use |
 | --- | --- |
-| `epubs/`, `archive/` | Read. Books in `epubs/` are downloaded for offline reading. An empty repository gets `epubs/README.md`, and a library created by Pagefold the guides, once. |
+| `epubs/`, `archive/` | Read. Books in `epubs/` are downloaded for offline reading. **Add a book** puts new files into `epubs/`, under a new name if that one is taken, and never replaces one. An empty repository gets `epubs/README.md`, and a library created by Pagefold the guides, once. |
 | `README.md`, `AGENTS.md`, `CLAUDE.md`, `.agents/skills/`, `.claude/skills/` | Written once, only to a library created by Pagefold, from [`app/library/`](app/library). They tell AI agents how to add books, make a daily edition and act on your notes. For a library you already have, copy them over yourself; [`guides.js`](app/js/guides.js) says what goes where. |
 | `metadata/progress/<EPUB blob SHA>/<device>.json` | Read from every device. Pagefold writes only its own file, in the plugin's format. |
 | `metadata/*.metadata.lua` | Read for the e-reader's highlights, and for its position when it does not share progress. |

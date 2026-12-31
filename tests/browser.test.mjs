@@ -2052,3 +2052,79 @@ test('folding the phone while a chapter loads does no harm', async (t) => {
   await page.mouse.click(400, 20);
   assert.ok(await page.isVisible('[aria-label="Back to library"]'));
 });
+
+const chapter = (text) => ({ 'a.xhtml': `<body><h1>One</h1><p>${text}</p></body>` });
+const file = (name, buffer) => ({ name, mimeType: 'application/epub+zip', buffer });
+async function addBook(page, ...chosen) {
+  await page.click('[aria-label="Menu"]:visible, [aria-label="Settings"]:visible');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('text="Add a book"')]);
+  await chooser.setFiles(chosen);
+}
+
+test('adds books from the phone, never over another one', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample, 'archive/Old.epub': makeEpub(chapter('old'), { title: 'Old one' }) });
+  const page = await phone(github, t);
+  const novel = makeEpub(chapter('new '.repeat(300)), { title: 'A Novel' });
+  await addBook(page, file('A: Novel?.epub', novel));
+  await page.waitForSelector('#toast:has-text("A Novel added")');
+  await page.waitForFunction(() => document.querySelectorAll('.shelf .card').length === 2);
+  await synced(page);
+  assert.ok(github.files.get('epubs/A Novel.epub').equals(novel), 'byte for byte, under a name every device can store');
+
+  // Another book with the name of one that is there, in any folder and case, gets its own.
+  await addBook(page, file('sample.epub', makeEpub(chapter('x'), { title: 'Other' })), file('OLD.epub', makeEpub(chapter('y'), { title: 'Newer' })));
+  await page.waitForSelector('#toast:has-text("2 books added")');
+  await synced(page);
+  assert.ok(github.files.has('epubs/sample (2).epub') && github.files.has('epubs/OLD (2).epub'), [...github.files.keys()].join());
+  assert.ok(github.files.get(`epubs/${NAME}`).equals(sample));
+
+  const writes = github.writes.length;
+  await addBook(page, file('Copy.epub', sample));
+  await page.waitForSelector('#toast:has-text("is already in your library")');
+  await addBook(page, file('Broken.epub', Buffer.from('no book')));
+  await page.waitForSelector('.box:has-text("not an EPUB that Pagefold can read")');
+  await page.click('.box >> text="OK"');
+  await synced(page);
+  assert.equal(github.writes.length, writes);
+});
+
+test('a book added offline can be read, and goes to GitHub later', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await phone(github, t);
+  github.offline = true;
+  await addBook(page, file('Trip.epub', makeEpub(chapter('far '.repeat(300)), { title: 'Trip' })));
+  await page.click('#toast >> text="Read"');
+  await page.waitForFunction(() => document.querySelector('.flow').textContent.includes('far'));
+  await page.reload();
+  await page.waitForSelector('.card:has-text("Trip")');
+  assert.ok(!github.files.has('epubs/Trip.epub'));
+  // Meanwhile another book took the name.
+  github.files.set('epubs/Trip.epub', makeEpub(chapter('z'), { title: 'Another trip' }));
+  github.offline = false;
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await page.waitForFunction(() => document.querySelectorAll('.shelf .card').length === 3);
+  await synced(page);
+  assert.ok(github.files.has('epubs/Trip (2).epub'));
+});
+
+test('takes a book from the share menu of Android', async (t) => {
+  if (browser.browserType().name() !== 'chromium') return; // only Android has it
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await phone(github, t, 'allow');
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  const book = makeEpub(chapter('gift '.repeat(50)), { title: 'Gift' });
+  const landed = await page.evaluate(async (bytes) => {
+    const form = new FormData();
+    form.append('books', new File([new Uint8Array(bytes)], 'Gift & more.epub', { type: 'application/epub+zip' }));
+    return (await fetch('./share', { method: 'POST', body: form, redirect: 'manual' })).type;
+  }, [...book]);
+  assert.equal(landed, 'opaqueredirect', 'the page opens by itself afterwards');
+  await page.goto(`${base}?shared`);
+  await page.waitForSelector('#toast:has-text("Gift added")');
+  assert.equal(new URL(page.url()).search, '');
+  await synced(page);
+  assert.ok(github.files.get('epubs/Gift & more.epub').equals(book));
+  await page.reload();
+  await synced(page);
+  assert.equal(await page.locator('.shelf .card').count(), 2, 'only once');
+});
