@@ -5,7 +5,8 @@
 //         metadata/annotations/<sha>/iphone.json       this app's highlights, notes and bookmarks
 //         notes/<book>.iphone.md                       the same as Markdown, format of notes_export.lua
 //         epubs/<book>.epub                            books added on the phone, never over an existing one
-// Read for the reading days: stats/statistics.sqlite3 and the dates of this app's commits.
+//         stats/iphone/<this device>/<month>.sqlite3   reading time, format of KOReader's statistics
+// Read for the reading days: those files, stats/statistics.sqlite3, and the dates of this app's older commits.
 // Files the Kindle writes are never changed.
 import { Session } from './auth.js';
 import { Epub } from './epub.js';
@@ -14,11 +15,13 @@ import { GUIDES, PAPERS, guide } from './guides.js';
 import { gitBlobSha, randomId } from './hash.js';
 import { luaList, parseLua } from './lua.js';
 import { notesPath, renderNotes } from './notes.js';
-import { dayOf, kindleDays, shiftDay } from './stats.js';
+import { addUp, dayOf, readSeconds, shiftDay, sumDays, writeStatistics } from './stats.js';
 import { books, files, kv, sidecars } from './store.js';
 
 const PROGRESS = 'metadata/progress/';
 const STATISTICS = 'stats/statistics.sqlite3';
+const PHONES = 'stats/iphone/';
+const READING = 'reading-'; // and the month, in kv
 const SAVED = 'Save iPhone reading position';
 const ANNOTATIONS = 'metadata/annotations/';
 const now = () => Math.floor(Date.now() / 1000);
@@ -215,12 +218,13 @@ export class Sync extends EventTarget {
         }
       };
       await this.sendAdded(tree, attempt);
-      this.remote = tree.filter((f) => /^(epubs|archive)\/.*\.epub$/i.test(f.path) || /^(metadata|notes)\//.test(f.path) || f.path === STATISTICS)
+      this.remote = tree.filter((f) => /^(epubs|archive)\/.*\.epub$/i.test(f.path) || /^(metadata|notes)\//.test(f.path) || f.path === STATISTICS || /^stats\/iphone\/.*\.sqlite3$/.test(f.path))
         .map(({ path, sha, size }) => ({ path, sha, size }));
       this.index();
       await kv.set('remote', this.remote);
       this.changed();
       for (const b of await books.all()) if (b.progressDirty || b.notesDirty) await attempt(() => this.push(b.sha));
+      await attempt(() => this.pushTime());
       await this.loadSidecars();
       await this.loadPositions();
       for (const book of this.library()) {
@@ -331,41 +335,94 @@ export class Sync extends EventTarget {
     }
   }
 
-  /** Brings the reading days up to date. Days that were found once stay. */
+  /**
+   * Brings the reading days up to date: the time from the e-reader's statistics and from other phones, and for the
+   * days before phones saved time, the dates of the commits with their positions. Days that were found once stay.
+   */
   async loadDays() {
     const { owner, repo } = this.account;
     const library = `${owner}/${repo}`;
-    let known = await kv.get('days') ?? { read: [] };
+    let known = await kv.get('days') ?? {};
     if (known.library !== library) known = { library, read: known.library ? [] : known.read }; // from before connecting
-    const add = async (days, change) => {
-      known = { ...known, ...change, read: [...new Set([...known.read, ...days])].sort() };
-      await kv.set('days', known);
-    };
-    // The e-reader first: a file it is still writing must not hold back the days on the phone.
-    const file = this.remote.find((f) => f.path === STATISTICS);
-    if (file && known.statistics !== file.sha) {
-      const data = new Uint8Array(await this.github.blob(file.sha));
-      let days = [];
-      try { days = kindleDays(data); } catch (error) { console.warn('Skipped unreadable statistics', error); }
-      await add(days, { statistics: file.sha });
+    known = { ...known, read: known.read ?? [], files: { ...known.files } };
+    const keep = (change) => kv.set('days', known = { ...known, ...change });
+    const own = `${PHONES}${this.device}/`;
+    for (const { path, sha } of this.remote.filter((f) => f.path === STATISTICS || (f.path.startsWith(PHONES) && !f.path.startsWith(own)))) {
+      const before = known.files[path];
+      if (before?.sha === sha) continue;
+      const data = new Uint8Array(await this.github.blob(sha));
+      let seconds = [];
+      try { seconds = readSeconds(data); } catch (error) { console.warn('Skipped unreadable statistics', error); }
+      await keep({ files: { ...known.files, [path]: { sha, seconds: [...new Map([...before?.seconds ?? [], ...seconds])] } } });
     }
     // Position files keep only the newest place, so the days come from their commits. Those of the
-    // plugin do not count: an e-reader can send its position days later.
-    const positions = await gitBlobSha(this.remote.filter((f) => f.path.startsWith(PROGRESS)).map((f) => f.sha).join());
+    // plugin do not count: an e-reader can send its position days later. A phone without a connection
+    // can too, so commits count only until the first day with saved time.
+    const timed = [...Object.entries(known.files).filter(([path]) => path !== STATISTICS).flatMap(([, f]) => f.seconds), ...await this.ownSeconds()];
+    const first = timed.map(([day]) => day).sort()[0];
+    const positions = first ? 'done' : await gitBlobSha(this.remote.filter((f) => f.path.startsWith(PROGRESS)).map((f) => f.sha).join());
     if (known.positions !== positions) {
-      const times = await this.github.commitTimes(PROGRESS.slice(0, -1), SAVED, known.phone && `${shiftDay(known.phone, -1)}T00:00:00Z`);
-      const days = times.map((time) => dayOf(time)).sort();
-      await add(days, { positions, phone: days.at(-1) ?? known.phone });
+      const times = await this.github.commitTimes(PROGRESS.slice(0, -1), SAVED, known.phone && `${shiftDay(known.phone, -1)}T00:00:00Z`, first && `${shiftDay(first, 1)}T23:59:59Z`);
+      const days = times.map((time) => dayOf(time)).filter((day) => !first || day <= first).sort();
+      await keep({ positions, phone: days.at(-1) ?? known.phone, read: [...new Set([...known.read, ...days])].sort() });
     }
   }
 
-  /** The reading days, or null before the first sync that found them. */
+  /** What `summarize` needs, or null before the first sync that found it. */
   async days() {
     const known = await kv.get('days');
     if (this.account && !known?.positions) return null;
-    const today = dayOf();
-    const here = (await books.all()).some((b) => b.position && (!this.account || !guide(b.sha)) && dayOf(b.position.timestamp * 1000) === today);
-    return [...known?.read ?? [], ...(here ? [today] : [])];
+    const files = Object.values(known?.files ?? {}).map((f) => f.seconds);
+    return { days: known?.read ?? [], seconds: addUp([...files, await this.ownSeconds()]) };
+  }
+
+  // ---- reading time on this phone, a file for each month ----
+
+  async months() { return (await kv.keys()).filter((key) => String(key).startsWith(READING)); }
+
+  async ownSeconds() {
+    await this.timing;
+    const months = await Promise.all((await this.months()).map((key) => kv.get(key)));
+    return sumDays(months.flatMap((m) => m.views.map(([, , start, duration]) => [start, duration])));
+  }
+
+  /** Keeps how long pages were on screen. Views are [page, start, seconds, pages]. */
+  saveTime(book, views) {
+    const next = (this.timing ?? Promise.resolve()).then(async () => {
+      for (const [page, start, seconds, pages] of views) {
+        const key = READING + dayOf(start * 1000).slice(0, 7);
+        const month = await kv.get(key) ?? { books: [], views: [] };
+        let at = month.books.findIndex((b) => b.md5 === book.md5 && b.title === book.title);
+        if (at < 0) at = month.books.length;
+        month.books[at] = book;
+        month.views.push([at, page, start, seconds, pages]);
+        await kv.set(key, { ...month, dirty: true });
+      }
+    });
+    this.timing = next.catch(() => {});
+    return next;
+  }
+
+  /** Sends it, in KOReader's own format and never into the e-reader's file. */
+  pushTime(keepalive = false) {
+    if (!this.github || !navigator.onLine) return Promise.resolve();
+    return this.queue(async () => {
+      await this.timing;
+      for (const key of await this.months()) {
+        const month = await kv.get(key);
+        if (!month.dirty) continue;
+        const name = key.slice(READING.length);
+        const bytes = writeStatistics(month);
+        // Browsers let only 64 KB outlive the page. A larger file is tried anyway, and sent with the next sync if it fails.
+        await this.put(`${PHONES}${this.device}/${name}.sqlite3`, bytes, 'Save iPhone reading time', { keepalive: keepalive && bytes.length < 40_000 });
+        const next = (this.timing ?? Promise.resolve()).then(async () => {
+          const now = await kv.get(key);
+          if (now.views.length === month.views.length) await kv.set(key, { ...now, dirty: false });
+        });
+        this.timing = next.catch(() => {});
+        await next;
+      }
+    });
   }
 
   /** Keeps the newest of the positions found, and whether the e-reader shares its own. */
@@ -418,21 +475,11 @@ export class Sync extends EventTarget {
   }
 
   async savePosition(sha, position) {
-    if (!this.account) await this.keepDay();
     return this.update(sha, (b) => {
       // Later than what it continues from, also when the other device's clock is a little ahead.
       b.position = { schema: 1, source: 'iPhone', contentSHA: sha, timestamp: Math.max(now(), (b.reviewed ?? 0) + 1), ...position };
       b.progressDirty = !guide(sha);
     });
-  }
-
-  /** Without GitHub there are no commits to count later. */
-  async keepDay() {
-    const today = dayOf();
-    if (this.kept === today) return;
-    this.kept = today;
-    const { read = [], ...rest } = await kv.get('days') ?? {};
-    if (!read.includes(today)) await kv.set('days', { ...rest, read: [...read, today] });
   }
 
   saveAnnotation(sha, annotation) {
