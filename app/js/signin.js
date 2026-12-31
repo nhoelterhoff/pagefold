@@ -1,6 +1,6 @@
-// Signing in: a code to type on GitHub, or a token as the second choice. Both end in the same place:
+// Signing in: on GitHub's own page, with a code to type there, or with a token. All end in the same place:
 // find the repository with the books, check that Pagefold can read and save there, and call `done`.
-import { requestCode, forgetCode, redeem, Session, SignInError } from './auth.js';
+import { requestCode, forgetCode, redeem, redeemWeb, Session, SignInError, webAddress } from './auth.js';
 import { APP_URL } from './config.js';
 import { GitHub } from './github.js';
 import { h, link } from './ui.js';
@@ -36,8 +36,9 @@ function problem() {
  * show(...elements) draws a screen. done(account) is called with a sign-in that works.
  * With `create`, the person wants a new library, which done() hears about as its second argument.
  * With `account`, only the sign-in is replaced: its books and unsent notes stay.
+ * `web` offers GitHub's own page first. `returned` is someone who comes back from it.
  */
-export function signIn({ show, done, account, create = false, back }) {
+export function signIn({ show, done, account, create = false, back, web = false, returned }) {
   let screen = 0; // counts screens, so work for an older one stops
 
   /** What went wrong and what to do about it. */
@@ -74,7 +75,7 @@ export function signIn({ show, done, account, create = false, back }) {
     const error = problem();
     const full = `${name.owner}/${name.repo}`;
     const retry = (openly) => () => check(credentials, name, { made, openly }).catch((e) => error.say(advice(e, credentials, full)));
-    show({ step: 'public', title: 'This repository is public', back: credentials.refresh ? askCode : askToken,
+    show({ step: 'public', title: 'This repository is public', back: credentials.refresh ? begin : askToken,
       lead: `Anyone can see the books and notes in ${full}. Make it private first.` },
     h('ol', { class: 'steps' },
       step('Open its settings on GitHub', 'At the very bottom, tap “Change visibility” and choose private.',
@@ -82,6 +83,47 @@ export function signIn({ show, done, account, create = false, back }) {
       step('Come back here', 'Then check again.')),
     error, h('button', { class: 'primary', onclick: retry(false) }, 'Check again'),
     create || made ? null : h('button', { class: 'quiet', onclick: retry(true) }, 'Use it although it is public'));
+  }
+
+  const begin = () => (web ? askGitHub() : askCode());
+  const leave = back && (() => { screen++; back(); });
+  const purpose = () => (account ? `Your books and unsent notes stay on this phone. Use the account that can open ${account.owner}/${account.repo}.`
+    : 'Sign in with the same GitHub app that your e-reader uses.');
+
+  /** Signed in: on to the books. */
+  async function proceed(credentials) {
+    if (account) await check(credentials, account).catch((e) => { throw Object.assign(e, { advice: advice(e, credentials, `${account.owner}/${account.repo}`) }); });
+    else if (create) await startNew(credentials);
+    else await findBooks(credentials);
+  }
+
+  /** One tap: GitHub asks there, and sends the person back here. */
+  async function askGitHub(answer) {
+    const mine = ++screen;
+    const error = problem();
+    const status = h('p', { class: 'waiting', role: 'status' }, answer ? 'Signing in…' : '');
+    const go = h('button', { class: 'primary', onclick: async () => {
+      error.say('');
+      location.assign(await webAddress({ create, account: Boolean(account) }));
+    } }, 'Continue with GitHub');
+    go.hidden = Boolean(answer);
+    show({ step: 'github', title: account ? 'Sign in again' : 'Connect GitHub', back: leave, lead: purpose() },
+      h('p', {}, 'GitHub asks you to allow KOReader GitHub Sync, and then brings you back here.'),
+      error, go, status,
+      h('button', { class: 'quiet', onclick: askCode }, 'Use a code instead'), h('button', { class: 'quiet', onclick: askToken }, 'Use a token instead'));
+    if (!answer) return;
+    try {
+      const credentials = await redeemWeb(answer);
+      if (mine !== screen) return;
+      status.textContent = 'Signed in. Looking for your books…';
+      await proceed(credentials);
+    } catch (e) {
+      if (mine !== screen) return;
+      error.say(e.advice ?? (e.code === 'access_denied' ? 'The sign-in was cancelled on GitHub.'
+        : e instanceof SignInError ? e.message : advice(e, { refresh: true }, 'your repository')));
+      status.textContent = '';
+      go.hidden = false;
+    }
   }
 
   async function askCode() {
@@ -93,9 +135,7 @@ export function signIn({ show, done, account, create = false, back }) {
     open.hidden = true;
     const again = h('button', { class: 'button', onclick: askCode }, 'Get a new code');
     again.hidden = true;
-    show({ step: 'code', title: account ? 'Sign in again' : 'Connect GitHub', back: back && (() => { screen++; back(); }),
-      lead: account ? `Your books and unsent notes stay on this phone. Use the account that can open ${account.owner}/${account.repo}.`
-        : 'Sign in with the same GitHub app that your e-reader uses.' },
+    show({ step: 'code', title: account ? 'Sign in again' : 'Connect GitHub', back: web ? () => askGitHub() : leave, lead: purpose() },
     h('ol', { class: 'steps' },
       step('Copy this code', null, code),
       step('Enter it on GitHub', 'Sign in there if it asks, then allow KOReader GitHub Sync.'),
@@ -112,9 +152,7 @@ export function signIn({ show, done, account, create = false, back }) {
       if (!credentials) return;
       status.textContent = 'Signed in. Looking for your books…';
       open.hidden = true;
-      if (account) await check(credentials, account).catch((e) => { throw Object.assign(e, { advice: advice(e, credentials, `${account.owner}/${account.repo}`) }); });
-      else if (create) await startNew(credentials);
-      else await findBooks(credentials);
+      await proceed(credentials);
     } catch (e) {
       if (mine !== screen) return;
       error.say(e.advice ?? (e.code === 'expired_token' ? 'This code has expired.' : e.code === 'access_denied' ? 'The sign-in was cancelled on GitHub.'
@@ -172,7 +210,7 @@ export function signIn({ show, done, account, create = false, back }) {
     const paste = navigator.clipboard?.readText && h('button', { class: 'side', onclick: async () => {
       try { input.value = (await navigator.clipboard.readText()).trim(); if (input.value) submit(); } catch { input.focus(); }
     } }, 'Paste');
-    show({ step: 'token', title: 'Use a token', back: askCode, lead: 'A token of your own opens one repository and nothing else in your account.' },
+    show({ step: 'token', title: 'Use a token', back: begin, lead: 'A token of your own opens one repository and nothing else in your account.' },
       h('ol', { class: 'steps' },
         step('Open GitHub’s token page', 'The name, permission and one-year expiry are already filled in.', Object.assign(link(NEW_TOKEN, 'Open GitHub'), { className: 'button' })),
         step('Choose your books repository', 'Under “Repository access”, tap “Only select repositories” and pick it.', h('small', {}, 'None yet? ', link(NEW_REPOSITORY, 'Create one first'), '.')),
@@ -245,7 +283,7 @@ export function signIn({ show, done, account, create = false, back }) {
         }
       }
     }
-    show({ step: 'access', title: 'Make a place for your books', back: askCode, lead: 'You are signed in. Your books and notes live in a private repository of your own on GitHub.' },
+    show({ step: 'access', title: 'Make a place for your books', back: begin, lead: 'You are signed in. Your books and notes live in a private repository of your own on GitHub.' },
       h('p', {}, `Pagefold makes it for you now, with a few guides in it. It is called ${LIBRARY.name}, and only you can see it.`),
       error, make, h('button', { class: 'quiet', onclick: () => byHand(credentials, known) }, 'Create it on GitHub myself'));
   }
@@ -284,7 +322,7 @@ export function signIn({ show, done, account, create = false, back }) {
       } catch (e) { error.say(advice(e, credentials, 'your repository')); }
     };
     document.addEventListener('visibilitychange', again);
-    show({ step: 'access', title: 'Set it up on GitHub', back: create ? () => askAccess(credentials, known) : askCode, lead: reason || 'Pagefold needs a private repository for your books, and access to it.' },
+    show({ step: 'access', title: 'Set it up on GitHub', back: create ? () => askAccess(credentials, known) : begin, lead: reason || 'Pagefold needs a private repository for your books, and access to it.' },
       h('ol', { class: 'steps' },
         there ? null : step('Create the repository', 'The form is filled in. Leave it private, tap “Create repository” at the end, then come back.',
           Object.assign(link(NEW_REPOSITORY, 'Create on GitHub'), { className: 'button' })),
@@ -305,7 +343,7 @@ export function signIn({ show, done, account, create = false, back }) {
       try { await check(credentials, name); } catch (e) { error.say(advice(e, credentials, `${name.owner}/${name.repo}`)); }
     };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') pick(input.value); });
-    show({ step: 'repository', title: 'Where are your books?', back: credentials.refresh ? askCode : askToken,
+    show({ step: 'repository', title: 'Where are your books?', back: credentials.refresh ? begin : askToken,
       lead: lead ?? (haveBooks ? 'More than one repository has a folder called epubs.'
         : 'No repository with a folder called epubs was found. Choose the one for your books, and put them in a folder with that name.') },
     choices.length ? h('div', { class: 'rows' }, choices.map((r) => h('button', { onclick: () => pick(r.full_name) }, r.full_name))) : null,
@@ -314,5 +352,5 @@ export function signIn({ show, done, account, create = false, back }) {
     error, credentials.refresh ? h('button', { class: 'quiet', onclick: () => askAccess(credentials, choices.map((r) => r.full_name)) }, 'Create a new library') : null);
   }
 
-  askCode();
+  if (returned) askGitHub(returned); else begin();
 }
