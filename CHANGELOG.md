@@ -4,6 +4,8 @@ What is new for readers. Fixes go live as soon as they are ready, so the app can
 
 ## Unreleased
 
+- On the open iPhone Duo held sideways, books fill the whole width of the library.
+- After turning the phone or coming back from another app, iOS can leave an empty band above Pagefold. Pagefold now asks iOS to remove it. If the band stays, fold and unfold the phone.
 - **Notes and places are safer.** Two phones with the same book open no longer overwrite each other's notes. Notes and pages are still saved after iOS has interrupted the app's storage. A tap beside a note you are writing keeps it.
 - Books open at the right place more reliably: an old backup from the e-reader no longer takes you back, and a book opened right after the start also finds the newest place.
 - One book or note that cannot be synced no longer holds back all the others.

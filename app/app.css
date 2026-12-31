@@ -387,9 +387,13 @@ textarea { min-height: 120px; margin-bottom: 12px; resize: vertical; }
   .shelf.guest { grid-template-columns: 1fr repeat(3, minmax(0, 21%)); column-gap: 28px; }
   .shelf.guest .invitation { grid-column: 4; }
   .shelf.guest:not(:has(.resume)) .invitation { grid-column: 1; grid-row: 1; }
-  .shelf:not(.guest):has(.resume) { grid-template-columns: 1fr repeat(2, minmax(0, 25%)); column-gap: 32px; }
-  .shelf .resume { grid-column: 1; grid-row: 1 / span var(--rows, 1); align-items: flex-start; border: 0; padding: 0; position: sticky; top: 0; }
-  .shelf .resume .cover { flex-basis: 44%; }
+  /* The open book takes the space of two, and its cover is as wide as the others. */
+  .shelf:not(.guest):has(.resume) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .shelf:not(.guest) .resume { grid-column: span 2; gap: 26px; }
+  .shelf:not(.guest) .resume .cover { flex-basis: calc(50% - 13px); }
+  .shelf .resume { align-items: flex-start; border: 0; padding: 0; }
+  .shelf.guest .resume { grid-column: 1; }
+  .shelf.guest .resume .cover { flex-basis: 44%; }
   .stats { flex-direction: row; gap: 64px; align-items: center; }
   .stats > * { flex: 1 1 0; min-width: 0; }
   .resume strong { font-size: calc(24px * var(--ui)); }

@@ -13,7 +13,9 @@ const visual = window.visualViewport;
 const frames = () => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
 
 const probe = document.createElement('div');
-probe.style.cssText = 'position:fixed;visibility:hidden;padding-right:env(safe-area-inset-right,0px)';
+probe.style.cssText = 'position:fixed;visibility:hidden;padding-right:env(safe-area-inset-right,0px);padding-top:env(safe-area-inset-top,0px)';
+const tall = document.createElement('div'); // as high as the page can be
+tall.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;top:0;width:0;height:100lvh';
 
 let taken = 0; // width of the strip the page asked for
 let seen = '';
@@ -21,7 +23,7 @@ let refused = '';
 
 export const strip = () => parseFloat(getComputedStyle(root).getPropertyValue('--strip')) || 0;
 export const hasRail = () => root.classList.contains('rail');
-export const describeScreen = () => `Screen ${screen.width} × ${screen.height}, page ${root.clientWidth} × ${root.clientHeight}, side strip ${strip()}${taken ? ' (added)' : ''}`;
+export const describeScreen = () => `Screen ${screen.width} × ${screen.height}, page ${root.clientWidth} × ${root.clientHeight}, side strip ${strip()}${taken ? ' (added)' : ''}, up to ${tall.offsetHeight} high, top ${reportedTop()}, asked ${asked}`;
 
 /** Where the fold crosses a page that is wider than high, or null. Next to the strip it is not the middle of the page. */
 export function foldAt() {
@@ -32,6 +34,7 @@ export function foldAt() {
 }
 
 const reported = () => parseFloat(getComputedStyle(probe).paddingRight) || 0;
+const reportedTop = () => parseFloat(getComputedStyle(probe).paddingTop) || 0;
 
 function leftOut() {
   if (!onIPhone || !installed() || reported()) return 0;
@@ -116,9 +119,42 @@ async function settle() {
   settling = false;
 }
 
+/**
+ * After a turn or a visit to another app, iOS 27 can keep the room of the upright status bar on a phone on its side: the
+ * page is that much too short and sits too low (WebKit bugs 313800 and 336512). Asking for the edges anew can make it
+ * measure again. If it does not, only turning or folding the phone does.
+ */
+const missing = () => {
+  const { clientWidth: width, clientHeight: height } = root;
+  const gap = tall.offsetHeight - height;
+  return installed() && width > height && reportedTop() < 1 && ((gap >= 40 && gap <= 100) || (width === 867 && height === 587));
+};
+let asking = false;
+let asked = 0; // for the measurements in Settings
+async function regain(again) {
+  if (asking || taken || document.hidden || editing() || busy() || !missing()) return;
+  asking = true;
+  asked++;
+  const content = meta.content;
+  // The second way gives the page a size of its own for a moment, which is a bigger change.
+  meta.content = again ? `width=${root.clientWidth}, height=${tall.offsetHeight}, initial-scale=1` : content.replace(', viewport-fit=cover', '');
+  await frames();
+  meta.content = content;
+  await frames();
+  asking = false;
+  settle();
+}
+const regainSoon = () => { [300, 900, 1800, 3000].forEach((wait, i) => setTimeout(regain, wait, i % 2 === 1)); };
+
 /** `changed` runs when the strip comes or goes, `swipe` for a sideways swipe that starts in it. */
 export function watchScreen({ changed, swipe }) {
   document.body.append(probe);
+  if (onIPhone) {
+    document.body.append(tall);
+    matchMedia('(orientation: portrait)').addEventListener('change', regainSoon);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) regainSoon(); });
+    regainSoon();
+  }
   const touches = (event) => { fingers = event.touches.length; if (event.type !== 'touchstart') movedAt = performance.now(); };
   for (const type of ['touchstart', 'touchend', 'touchcancel']) addEventListener(type, touches, { capture: true, passive: true });
   addEventListener('scroll', (event) => { if (event.target !== document) movedAt = performance.now(); }, { capture: true, passive: true });
