@@ -248,8 +248,10 @@ textarea { min-height: 120px; margin-bottom: 12px; resize: vertical; }
 .invitation p { margin: 0 0 14px; color: var(--soft); font-size: calc(15px * var(--ui)); text-wrap: pretty; }
 .invitation .primary { width: 100%; max-width: 360px; }
 
-/* ---- iPhone Duo: the strip below the clock ---- */
-#rail { display: none; position: absolute; top: calc(var(--top) + 172px); right: 0; bottom: max(var(--bottom), 14px); width: var(--right); flex-direction: column; align-items: center; touch-action: none; }
+/* ---- iPhone Duo: the strip below the clock ----
+   The clock ends at 172. A timer or music above it pushes it down, with two of them (the most iOS shows) to 239.
+   iOS tells only native apps, so the buttons always stay below that. */
+#rail { display: none; position: absolute; top: calc(var(--top) + 256px); right: 0; bottom: max(var(--bottom), 14px); width: var(--right); flex-direction: column; align-items: center; touch-action: none; }
 :scope.rail #rail { display: flex; }
 :scope.taken body.app { touch-action: pan-y; }
 :scope.rail :is(.status, .ribbon, .zone.corner), :scope.rail #library header:not(.problem), :scope.rail #library header .bar-row { display: none; }

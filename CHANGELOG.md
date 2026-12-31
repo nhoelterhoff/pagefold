@@ -4,6 +4,7 @@ What is new for readers. Fixes go live as soon as they are ready, so the app can
 
 ## Unreleased
 
+- On the iPhone Duo, a timer or music beside the clock no longer covers the buttons on the side.
 - **See how long you have read.** “Stats” shows your reading time in the last seven days, on the e-reader and the phone together. Pagefold measures it like KOReader and saves it to your library in the same format. Time you read on the phone before this update is not known.
 - A day you read on the phone without a connection now counts on the day you read, not on the day it syncs. A day counts from one minute of reading, as on the e-reader.
 - **Add books from your phone.** In the library, open the settings and tap “Add a book”. You can read it at once, also offline, and Pagefold sends it to your library on GitHub, so your e-reader gets it too. On Android, you can also share an EPUB from another app with Pagefold.
