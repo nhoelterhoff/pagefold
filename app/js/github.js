@@ -165,10 +165,10 @@ export class GitHub {
   }
 
   /** When commits with this message changed a folder, newest first. At most the last 500 commits. */
-  async commitTimes(path, message, since) {
+  async commitTimes(path, message, since, until) {
     const times = [];
     for (let page = 1; page <= 5; page++) {
-      const query = new URLSearchParams({ path, sha: this.branch, per_page: '100', page: String(page), ...(since ? { since } : {}) });
+      const query = new URLSearchParams({ path, sha: this.branch, per_page: '100', page: String(page), ...(since ? { since } : {}), ...(until ? { until } : {}) });
       const commits = await this.json(`${this.root}/commits?${query}`);
       times.push(...commits.filter((c) => c.commit.message.startsWith(message)).map((c) => Date.parse(c.commit.author.date)));
       if (commits.length < 100) break;

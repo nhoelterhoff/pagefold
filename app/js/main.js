@@ -13,7 +13,7 @@ import { followTextSize, guardLayer } from './access.js';
 import { showPicture } from './picture.js';
 import { Speaker, canSpeak } from './speech.js';
 import { COMMIT, DATE, VERSION } from './version.js';
-import { summarize } from './stats.js';
+import { bookChecksum, summarize, timed } from './stats.js';
 import { books, clearAll, files, kv, sidecars } from './store.js';
 import { Sync } from './sync.js';
 import { glyph, h, icon, link } from './ui.js';
@@ -186,11 +186,12 @@ function showStats(header, days, items) {
     : [streakOf(stats), h('div', { class: 'more' },
       near && h('button', { class: 'near', onclick: () => openBook(near.book) },
         h('small', {}, 'Closest to the end'), h('strong', {}, near.title), meter(near.progress), h('small', {}, `${near.left} left`)),
-      h('dl', {}, [['Longest streak', stats.longest], [`Read in ${new Date().toLocaleDateString('en-GB', { month: 'long' })}`, stats.month]]
-        .map(([name, n]) => h('div', {}, h('dt', {}, name), h('dd', {}, dayCount(n))))))]));
+      h('dl', {}, [['Longest streak', dayCount(stats.longest)], [`Read in ${new Date().toLocaleDateString('en-GB', { month: 'long' })}`, dayCount(stats.month)],
+        ['Last seven days', hours(stats.minutes)]].map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, value)))))]));
   $('.stats').scrollTop = top;
 }
 
+const hours = (minutes) => (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`);
 const dayCount = (n) => `${n} ${n === 1 ? 'day' : 'days'}`;
 
 function streakOf({ streak, today, week }) {
@@ -375,6 +376,7 @@ async function openBook(book) {
     await sync.update(book.sha, (b) => { b.rel = book.rel; });
     if (mine !== openings) { epub.close(); return; }
     current = book;
+    timedBook = { title: epub.title, author: epub.author, language: epub.language, md5: bookChecksum(data) };
     opened = true;
     moved = false;
     followed = 0;
@@ -448,6 +450,7 @@ async function closeBook() {
   speaker = null;
   showSpeaker();
   const { sha } = current ?? {};
+  keepTime();
   closeLayer();
   toastBox.hidden = true;
   clearTimeout(pushTimer);
@@ -455,10 +458,10 @@ async function closeBook() {
   current = null;
   view.hidden = true;
   reader.close();
-  await sync.writes;
+  await Promise.all([sync.writes, sync.timing]);
   if (updateReady) { location.reload(); return; } // what is waiting is sent right after
   await showLibrary();
-  if (sha) sync.push(sha).catch(() => {}).finally(() => { if (!current) showLibrary(); });
+  if (sha) sync.push(sha).then(() => sync.pushTime()).catch(() => {}).finally(() => { if (!current) showLibrary(); });
 }
 
 function onPage(place) {
@@ -474,6 +477,7 @@ function onPage(place) {
 function renderStatus(place) {
   const here = `${reader.section} ${reader.page}`;
   if (shownPage !== here || !shownAt) { shownPage = here; shownAt = Date.now(); shownChars = place.shown; }
+  keepTime(place, here);
   const metric = settings.footer ? metricButton(place) : null;
   statusBar.dataset.place = `${pagesOf(place).join(' / ')} ${percent(place.progress)}`;
   statusBar.replaceChildren(...[metric].filter(Boolean));
@@ -560,6 +564,21 @@ let pace = { rate: 0, pages: 0 };
 let shownAt = 0;
 let shownPage = '';
 let shownChars = 0;
+
+// How long pages are on screen, kept like KOReader keeps it for its statistics.
+let timedBook = null;
+let onScreen = null; // { here, at, page, pages, cols }
+
+/** The page on screen changed, or without a place, nobody reads any more. */
+function keepTime(place, here) {
+  if (place && onScreen?.here === here) { Object.assign(onScreen, { page: place.page, pages: place.pages }); return; } // counted meanwhile
+  const { at, page, pages, cols } = onScreen ?? {};
+  // Two pages side by side share the time.
+  const seconds = onScreen && timedBook ? Array.from({ length: cols }, () => timed(at, at + (Date.now() - at) / cols)) : [];
+  const views = seconds.map((s, i) => [Math.min(page + i, pages), Math.floor(at / 1000) + i * s, s, pages]).filter(([, , s]) => s);
+  onScreen = place && current && !document.hidden ? { here, at: Date.now(), page: place.page, pages: place.pages, cols: place.cols } : null;
+  if (views.length) sync.saveTime({ ...timedBook, pages, notes: reader.annotations.filter((a) => a.note).length, highlights: reader.annotations.filter((a) => a.pos0).length }, views).catch(() => {});
+}
 
 function measurePace() {
   const minutes = (Date.now() - shownAt) / 60_000;
@@ -1116,7 +1135,8 @@ async function start() {
     if (document.hidden) {
       shownAt = 0; // nobody reads this page now, so it does not count
       shownPage = '';
-      if (current) sync.push(current.sha, true).catch(() => {}); // anything that fails stays queued
+      keepTime();
+      if (current) sync.push(current.sha, true).then(() => sync.pushTime(true)).catch(() => {}); // anything that fails stays queued
     } else comeBack();
   });
   window.addEventListener('online', () => { if (sync.account) sync.refresh(); });
@@ -1148,6 +1168,7 @@ async function comeBack() {
   if (updateReady && !current && !layer.childElementCount && $('#setup').hidden) { location.reload(); return; }
   registration?.update().catch(() => {});
   if (current) {
+    if (reader.leaves && !reader.loading) renderStatus(reader.location()); // the time on this page starts again
     moved = false; // someone returning wants the newest position, not an offer of it
     await checkOtherDevices(0);
   }

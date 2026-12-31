@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { extname } from 'node:path';
 import { after, before, test } from 'node:test';
 import playwright from 'playwright';
+import { readSeconds } from '../app/js/stats.js';
 import { makeEpub } from './make-epub.mjs';
 import { blobSha, mockGitHub } from './mock-github.mjs';
 
@@ -761,17 +762,29 @@ test('counts the days read on the e-reader and the phone together', async (t) =>
   const stats = () => page.innerText('.stats');
   await page.click('role=tab[name="Stats"]');
   await page.waitForSelector('.streak');
-  assert.match(await stats(), /^201\s+days in a row[\s\S]*Read today to make it 202\.[\s\S]*Longest streak\s+201 days\s+Read in February\s+5 days/);
+  assert.match(await stats(), /^201\s+days in a row[\s\S]*Read today to make it 202\.[\s\S]*Longest streak\s+201 days\s+Read in February\s+5 days\s+Last seven days\s+5 min/);
   assert.equal(await page.locator('.streak li.read').count(), 6);
   assert.equal(await page.locator('.streak li.open').count(), 1);
 
-  await page.click('role=tab[name="Books"]');
-  await open(page);
-  await page.keyboard.press('ArrowRight');
-  await page.waitForTimeout(400);
-  await leave(page);
-  await page.click('role=tab[name="Stats"]');
+  // Half an hour on one page is a break. Like in KOReader, two minutes of it count.
+  const read = async (from, to) => {
+    await page.click('role=tab[name="Books"]');
+    await page.clock.setFixedTime(new Date(from));
+    await open(page);
+    await page.clock.setFixedTime(new Date(to));
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(400);
+    await leave(page);
+    await page.click('role=tab[name="Stats"]');
+  };
+  await read('2027-02-06T12:00:00Z', '2027-02-06T12:30:00Z');
   await page.waitForSelector('text="You have read today."');
+  assert.match(await stats(), /Last seven days\s+7 min/);
+  const own = [...github.files.keys()].filter((path) => path.startsWith('stats/iphone/'));
+  assert.match(own.join(), /^stats\/iphone\/[\da-f]{32}\/2027-02\.sqlite3$/);
+  assert.deepEqual(readSeconds(new Uint8Array(github.files.get(own[0]))), [['2027-02-06', 120]]);
+  assert.deepEqual(github.files.get('stats/statistics.sqlite3'), statistics);
+
   assert.match(await stats(), /^202\s+days in a row/);
   // The book that was opened is the one to finish, and one tap away.
   await page.click('.near');
@@ -787,6 +800,27 @@ test('counts the days read on the e-reader and the phone together', async (t) =>
   await page.click('[aria-label="Sync now"]');
   await synced(page);
   assert.match(await stats(), /^202\s+days in a row/);
+
+  // Read without a connection and sent a day later, it still counts on its own day.
+  github.offline = true;
+  await read('2027-02-07T12:00:00Z', '2027-02-07T12:01:30Z');
+  await page.waitForSelector('text="203"');
+  github.offline = false;
+  await page.clock.setFixedTime(new Date('2027-02-08T12:00:00Z'));
+  await page.click('[aria-label="Sync now"]');
+  await page.waitForSelector('text="Read today to make it 204."');
+  assert.match(await stats(), /^203\s+days in a row/);
+  assert.deepEqual(readSeconds(new Uint8Array(github.files.get(own[0]))), [['2027-02-06', 120], ['2027-02-07', 90]]);
+
+  // A new phone finds all of it in the library, and what the first one sent late does not count as read on that day.
+  github.commits.unshift(saved('2027-02-08'));
+  const other = await visit(github, t);
+  await other.clock.setFixedTime(new Date('2027-02-08T12:00:00Z'));
+  await connect(other);
+  await synced(other);
+  await other.click('role=tab[name="Stats"]');
+  await other.waitForSelector('.streak');
+  assert.match(await other.innerText('.stats'), /^4\s+days in a row/); // the e-reader's file is damaged now
 });
 
 test('counts reading days without GitHub too', async (t) => {
@@ -796,6 +830,7 @@ test('counts reading days without GitHub too', async (t) => {
   await page.waitForSelector('text="Read today to start."');
   await page.click('role=tab[name="Books"]');
   await open(page);
+  await page.clock.setFixedTime(Date.now() + 61_000);
   await page.keyboard.press('ArrowRight');
   await page.waitForTimeout(400);
   await leave(page);

@@ -2,6 +2,11 @@
 
 What is new for readers. Fixes go live as soon as they are ready, so the app can already contain what is listed under "Unreleased". Settings shows the version and the date of the app on your phone.
 
+## Unreleased
+
+- **See how long you have read.** “Stats” shows your reading time in the last seven days, on the e-reader and the phone together. Pagefold measures it like KOReader and saves it to your library in the same format. Time you read on the phone before this update is not known.
+- A day you read on the phone without a connection now counts on the day you read, not on the day it syncs. A day counts from one minute of reading, as on the e-reader.
+
 ## 0.1.0
 
 - **Signing in needs no code any more.** Tap “Continue with GitHub”, in the browser and in the app on the Home Screen. A token is the one backup. If you are signed in, you stay signed in.
