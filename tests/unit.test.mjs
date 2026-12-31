@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { gitBlobSha } from '../app/js/hash.js';
 import { luaList, parseLua } from '../app/js/lua.js';
 import { notesPath, renderNotes, renderSidecarNotes } from '../app/js/notes.js';
+import { dayOf, kindleDays, shiftDay, summarize } from '../app/js/stats.js';
 import { VERSION } from '../app/js/version.js';
 import { changelog, sections } from '../scripts/release-notes.mjs';
 
@@ -56,6 +57,25 @@ test('the guide books in the app are the ones built from guides/', () => {
   for (const name of ['reading', 'library']) {
     assert.ok(build(name).equals(readFileSync(new URL(`../app/guides/${name}.epub`, import.meta.url))), `run node guides/build.mjs for ${name}`);
   }
+});
+
+test('finds the reading days in KOReader statistics', () => {
+  const bytes = new Uint8Array(readFileSync(new URL('fixtures/statistics.sqlite3', import.meta.url)));
+  const at = (days, seconds = 0) => dayOf((1767182400 + days * 86400 + seconds) * 1000); // see make-statistics.py
+  // 400 days with reading, more than fit on one page of the file, and one with less than a minute.
+  assert.deepEqual(kindleDays(bytes), Array.from({ length: 400 }, (_, i) => at(i)).filter((d) => d !== at(200)));
+  assert.throws(() => kindleDays(bytes.slice(0, 4096)));
+});
+
+test('counts reading days in a row', () => {
+  const days = ['2026-02-26', '2026-02-27', '2026-02-28', '2026-03-01', '2026-03-03', '2026-03-04', '2026-03-04'];
+  const on = (today) => { const { streak, longest, month } = summarize(days, today); return [streak, longest, month]; };
+  assert.deepEqual(on('2026-03-04'), [2, 4, 3]);
+  assert.deepEqual(on('2026-03-05'), [2, 4, 3], 'today is not over');
+  assert.deepEqual(on('2026-03-06'), [0, 4, 3]);
+  assert.deepEqual(summarize(days, '2026-03-05').week.map((d) => d.read), [true, true, true, false, true, true, false]);
+  assert.deepEqual(summarize([], '2026-03-05'), { today: false, streak: 0, longest: 0, month: 0, week: Array.from({ length: 7 }, (_, i) => ({ day: shiftDay('2026-03-05', i - 6), read: false })) });
+  assert.equal(shiftDay('2027-01-01', -1), '2026-12-31');
 });
 
 test('the newest release in the changelog is the version of the app', () => {

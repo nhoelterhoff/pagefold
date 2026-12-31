@@ -694,6 +694,62 @@ test('says what is wrong with a token', async (t) => {
   await synced(page);
 });
 
+test('counts the days read on the e-reader and the phone together', async (t) => {
+  const saved = (day, message = 'Save iPhone reading position') => ({ commit: { message, author: { date: `${day}T12:00:00Z` } } });
+  // The e-reader has every day from 20 July 2026 to 3 February 2027. See make-statistics.py.
+  const statistics = readFileSync(new URL('fixtures/statistics.sqlite3', import.meta.url));
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample, 'stats/statistics.sqlite3': statistics });
+  github.commits = [saved('2027-02-06', 'Save KOReader reading position'), saved('2027-02-05'), saved('2027-02-05'), saved('2027-02-04')];
+  const page = await visit(github, t);
+  await page.clock.setFixedTime(new Date('2027-02-06T12:00:00Z'));
+  await connect(page);
+  await synced(page);
+  const stats = () => page.innerText('.stats');
+  await page.click('role=tab[name="Stats"]');
+  await page.waitForSelector('.streak');
+  assert.match(await stats(), /^201\s+days in a row[\s\S]*Read today to make it 202\.[\s\S]*Longest streak\s+201 days\s+Read in February\s+5 days/);
+  assert.equal(await page.locator('.streak li.read').count(), 6);
+  assert.equal(await page.locator('.streak li.open').count(), 1);
+
+  await page.click('role=tab[name="Books"]');
+  await open(page);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(400);
+  await leave(page);
+  await page.click('role=tab[name="Stats"]');
+  await page.waitForSelector('text="You have read today."');
+  assert.match(await stats(), /^202\s+days in a row/);
+  // The book that was opened is the one to finish, and one tap away.
+  await page.click('.near');
+  await page.waitForSelector('#reader:not([hidden])');
+  await page.waitForFunction(() => document.querySelector('.status').dataset.place);
+  await page.waitForTimeout(400);
+  await page.mouse.click(190, 20);
+  await page.click('[aria-label="Back to library"]');
+  await page.waitForSelector('.streak');
+
+  // A file that cannot be read never turns the streak into nothing.
+  github.files.set('stats/statistics.sqlite3', Buffer.from('damaged'));
+  await page.click('[aria-label="Sync now"]');
+  await synced(page);
+  assert.match(await stats(), /^202\s+days in a row/);
+});
+
+test('counts reading days without GitHub too', async (t) => {
+  const page = await visit(mockGitHub({}), t);
+  await page.click('text="Read the guides without GitHub"');
+  await page.click('role=tab[name="Stats"]');
+  await page.waitForSelector('text="Read today to start."');
+  await page.click('role=tab[name="Books"]');
+  await open(page);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(400);
+  await leave(page);
+  await page.click('role=tab[name="Stats"]');
+  await page.waitForSelector('text="You have read today."');
+  assert.match(await page.innerText('.stats'), /^1\s+day in a row/);
+});
+
 test('archiving moves the book in one commit', async (t) => {
   const github = mockGitHub({ [`epubs/${NAME}`]: sample });
   const page = await phone(github, t);
@@ -1551,6 +1607,9 @@ for (const [name, [width, height, edges, userAgent = SAFARI]] of Object.entries(
     await page.click('text="Read the guides without GitHub"');
     await page.waitForFunction(() => document.querySelectorAll('.shelf .card img').length === 3);
     await fits('library', '#library');
+    await page.click('role=tab[name="Stats"]');
+    await fits('stats', '#library');
+    await page.click('role=tab[name="Books"]');
     await page.click('#library [aria-label="Menu"]');
     await fits('settings', '#layer');
     await page.click('[aria-label="Back to the library"]');
