@@ -810,7 +810,10 @@ test('counts the days read on the e-reader and the phone together', async (t) =>
   await page.click('[aria-label="Sync now"]');
   await page.waitForSelector('text="Read today to make it 204."');
   assert.match(await stats(), /^203\s+days in a row/);
-  assert.deepEqual(readSeconds(new Uint8Array(github.files.get(own[0]))), [['2027-02-06', 120], ['2027-02-07', 90]]);
+  // The numbers come from the phone, so they are there before the sync has sent the file.
+  const sent = () => readSeconds(new Uint8Array(github.files.get(own[0])));
+  for (let i = 0; i < 100 && sent().length < 2; i++) await page.waitForTimeout(50);
+  assert.deepEqual(sent(), [['2027-02-06', 120], ['2027-02-07', 90]]);
 
   // A new phone finds all of it in the library, and what the first one sent late does not count as read on that day.
   github.commits.unshift(saved('2027-02-08'));
