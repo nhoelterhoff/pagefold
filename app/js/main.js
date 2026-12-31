@@ -7,7 +7,7 @@ import { GUIDES, guide } from './guides.js';
 import { gitBlobSha, randomId } from './hash.js';
 import { renderNotes, stamp } from './notes.js';
 import { DEFAULTS, Reader } from './reader.js';
-import { busy, describeScreen, hasRail, watchScreen } from './screen.js';
+import { busy, describeScreen, hasRail, strip, watchScreen } from './screen.js';
 import { closeSetup, setup } from './setup.js';
 import { followTextSize, guardLayer } from './access.js';
 import { showPicture } from './picture.js';
@@ -1071,6 +1071,7 @@ function gestures(surface) {
     if (link) { moved = true; follow(link); return; }
     const annotation = reader.annotationAt(from.x, from.y);
     if (annotation) { annotationMenu(annotation); return; }
+    if (hasRail() && from.x >= innerWidth - strip()) { turn(1); return; } // beside the clock
     if (from.y < innerHeight / 8 || from.y > innerHeight * 7 / 8) { showMenu(); return; }
     turn(from.x < innerWidth / 4 ? -1 : 1);
   });
@@ -1164,6 +1165,7 @@ async function start() {
   watchScreen({
     changed: () => { if (current && reader.leaves && !reader.loading) renderStatus(reader.location()); else if (!$('#library').hidden) libraryRail(); },
     swipe: (direction) => { if (current && !layer.childElementCount) turn(direction); },
+    tap: () => { if (current && !layer.childElementCount) turn(1); },
   });
 
   const returned = await comingBack();

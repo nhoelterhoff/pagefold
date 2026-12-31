@@ -5,6 +5,7 @@ What is new for readers. Fixes go live as soon as they are ready, so the app can
 ## Unreleased
 
 - **Add books from your phone.** In the library, open the settings and tap “Add a book”. You can read it at once, also offline, and Pagefold sends it to your library on GitHub, so your e-reader gets it too. On Android, you can also share an EPUB from another app with Pagefold.
+- A tap at the very right turns to the next page, also beside the buttons and the clock on the iPhone Duo.
 
 ## 0.1.0
 
