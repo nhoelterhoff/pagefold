@@ -1,4 +1,4 @@
-// GitHub's sign-in, on its own page or with a code to type, and its short-lived tokens, through relay/worker.js.
+// GitHub's sign-in on its own page, and its short-lived tokens, through relay/worker.js.
 import { CALLBACK, CLIENT_ID, RELAY } from './config.js';
 import { kv } from './store.js';
 
@@ -40,6 +40,12 @@ export async function webAddress(context) {
   })}`;
 }
 
+/** Someone left for GitHub's page a moment ago and has not come back with an answer. */
+export const unfinished = async () => (await kv.get('web'))?.until > now();
+
+/** iOS brought someone to Safari who started in the Home Screen app. Neither can see the other's data. */
+export const ELSEWHERE = 'This sign-in was not started here, or took too long. If you started in the app on your Home Screen, go back there. If it is not signed in, tap “Use a token instead”.';
+
 /** Someone coming back from GitHub's page, or null. The answer leaves the address at once and counts one time. */
 export async function comingBack() {
   const query = new URLSearchParams(location.search);
@@ -54,36 +60,10 @@ export async function comingBack() {
 }
 
 export async function redeemWeb({ code, verifier, error }) {
-  if (error) throw new SignInError(error, error === 'unknown' ? navigator.standalone === false
-    ? 'This sign-in was not started here, or took too long. If you started in the app on your Home Screen, go back there and use the code.'
-    : 'This sign-in was not started here, or took too long. Please start again.' : 'GitHub did not complete the sign-in.');
+  if (error) throw new SignInError(error, error === 'unknown' ? navigator.standalone === false ? ELSEWHERE : 'This sign-in was not started here, or took too long. Please start again.' : 'GitHub did not complete the sign-in.');
   const data = await relay('/token', { code, code_verifier: verifier });
   if (!data.access_token) throw new SignInError(data.error ?? 'relay', data.error === 'bad_verification_code' ? 'This sign-in has expired. Please start again.' : 'GitHub did not complete the sign-in.');
   return credentials(data, true);
-}
-
-/** A code to type on GitHub. Kept for as long as it is valid, because iOS may close the app meanwhile. */
-export async function requestCode() {
-  const saved = await kv.get('code');
-  if (saved?.until > now() + 60) return saved;
-  const data = await relay('/device');
-  if (!data.device_code) throw new SignInError(data.error ?? 'relay', data.error_description ?? 'GitHub did not answer with a code.');
-  const code = { device: data.device_code, user: data.user_code, url: 'https://github.com/login/device', interval: data.interval ?? 5, until: now() + (data.expires_in ?? 900) };
-  await kv.set('code', code);
-  return code;
-}
-
-export const forgetCode = () => kv.delete('code');
-
-/** null while the person has not finished on GitHub. `code.interval` grows when GitHub asks for it. */
-export async function redeem(code) {
-  const data = await relay('/token', { device_code: code.device });
-  if (data.access_token) { await forgetCode(); return credentials(data); }
-  if (data.error === 'authorization_pending') return null;
-  if (data.error === 'slow_down') { code.interval = Math.max(code.interval + 5, data.interval ?? 0); return null; }
-  if (data.error === 'too_many_requests' || data.error === 'github_unreachable') return null;
-  await forgetCode();
-  throw new SignInError(data.error, data.error_description ?? 'GitHub did not complete the sign-in.');
 }
 
 /**

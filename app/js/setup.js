@@ -1,5 +1,4 @@
 // First start: add to the Home Screen, a short welcome, then sign in.
-import { WEB_SIGN_IN } from './config.js';
 import { askInstall, canInstall, installed, onAndroid, onInstall, onIPhone, PHONE } from './device.js';
 import { signIn } from './signin.js';
 import { glyph, h, link } from './ui.js';
@@ -80,14 +79,12 @@ function welcome({ create, connect, read, back }) {
  */
 export function setup(finish, account, guest, returned) {
   const stop = () => finish(null);
-  // iOS may bring someone who left a Home Screen app back to Safari, which keeps its own data. The code works there.
-  const web = WEB_SIGN_IN && navigator.standalone !== true;
-  if (account) { signIn({ show, account, web, returned, back: stop, done: finish }); return; }
+  if (account) { signIn({ show, account, returned, back: stop, done: finish }); return; }
   const start = (back) => {
-    const go = (create) => () => signIn({ show, create, web, back: () => start(back), done: finish });
+    const go = (create) => () => signIn({ show, create, back: () => start(back), done: finish });
     welcome({ create: go(true), connect: go(false), read: !guest && stop, back });
   };
-  if (returned) signIn({ show, create: Boolean(returned.context?.create), web, returned, back: () => start(guest && stop), done: finish });
+  if (returned) signIn({ show, create: Boolean(returned.context?.create), returned, back: () => start(guest && stop), done: finish });
   else if (guest) start(stop);
   else if ((onIPhone || onAndroid) && !installed()) {
     const first = () => (onIPhone ? install : installOnAndroid)(() => start(first));

@@ -1,7 +1,7 @@
-// Signing in: on GitHub's own page, with a code to type there, or with a token. All end in the same place:
+// Signing in: on GitHub's own page, or with a token, which needs no relay. Both end in the same place:
 // find the repository with the books, check that Pagefold can read and save there, and call `done`.
-import { requestCode, forgetCode, redeem, redeemWeb, Session, SignInError, webAddress } from './auth.js';
-import { APP_URL, WEB_SIGN_IN } from './config.js';
+import { redeemWeb, Session, SignInError, unfinished, webAddress } from './auth.js';
+import { APP_URL } from './config.js';
 import { GitHub } from './github.js';
 import { kv } from './store.js';
 import { h, link } from './ui.js';
@@ -27,10 +27,6 @@ export function parseRepository(text) {
 const button = (label, href, onclick) => Object.assign(link(href, label), { className: 'primary button', onclick });
 const step = (title, detail, ...more) => h('li', {}, h('div', {}, h('strong', {}, title), detail ? h('small', {}, detail) : null, ...more));
 
-/** Ways that few people need, behind one quiet line. */
-const others = (...ways) => h('details', { class: 'others' }, h('summary', { class: 'quiet' }, 'Other ways to sign in'),
-  ways.map(([label, onclick]) => h('button', { class: 'button', onclick }, label)));
-
 function problem() {
   const box = h('p', { class: 'error', role: 'alert' });
   box.hidden = true;
@@ -41,9 +37,9 @@ function problem() {
  * show(...elements) draws a screen. done(account) is called with a sign-in that works.
  * With `create`, the person wants a new library, which done() hears about as its second argument.
  * With `account`, only the sign-in is replaced: its books and unsent notes stay.
- * `web` offers GitHub's own page, and otherwise a code to type there. `returned` is someone who comes back from it.
+ * `returned` is someone who comes back from GitHub's page.
  */
-export function signIn({ show, done, account, create = false, back, web = false, returned }) {
+export function signIn({ show, done, account, create = false, back, returned }) {
   let screen = 0; // counts screens, so work for an older one stops
 
   /** What went wrong and what to do about it. */
@@ -90,7 +86,7 @@ export function signIn({ show, done, account, create = false, back, web = false,
     create || made ? null : h('button', { class: 'quiet', onclick: retry(true) }, 'Use it although it is public'));
   }
 
-  const begin = () => (web ? askGitHub() : askCode());
+  const begin = () => askGitHub();
   const leave = back && (() => { screen++; back(); });
   const purpose = () => (account ? `Your books and unsent notes stay on this phone. Use the account that can open ${account.owner}/${account.repo}.`
     : 'Sign in with the same GitHub app that your e-reader uses.');
@@ -112,17 +108,19 @@ export function signIn({ show, done, account, create = false, back, web = false,
       location.assign(await webAddress({ create, account: Boolean(account) }));
     } }, 'Continue with GitHub');
     go.hidden = Boolean(answer);
-    // iOS may show GitHub on top of the Home Screen app, and the sign-in then ends there. The app picks it up.
+    // iOS usually comes back to the Home Screen app. The sign-in can also end in a page on top of it, which the app
+    // then picks up, or in Safari, which shares nothing with the app. Then the token is the way that works.
     const pickUp = async () => {
       if (mine !== screen) { document.removeEventListener('visibilitychange', pickUp); return; }
       const saved = document.hidden ? null : await kv.get('account');
       if (saved && saved.token !== account?.token) location.reload();
+      else if (!document.hidden && await unfinished() && mine === screen) status.textContent = 'Not signed in yet. If GitHub brought you to Safari, use a token here instead.';
     };
-    if (!web) document.addEventListener('visibilitychange', pickUp);
-    show({ step: 'github', title: account ? 'Sign in again' : 'Connect GitHub', back: web ? leave : askCode, lead: purpose() },
+    if (navigator.standalone === true && !answer) { document.addEventListener('visibilitychange', pickUp); pickUp(); }
+    show({ step: 'github', title: account ? 'Sign in again' : 'Connect GitHub', back: leave, lead: purpose() },
       h('p', {}, 'GitHub asks you to allow KOReader GitHub Sync, and then brings you back here.'),
       error, go, status,
-      web ? h('button', { class: 'quiet', onclick: askToken }, 'Use a token instead') : null);
+      h('button', { class: 'quiet', onclick: askToken }, 'Use a token instead'));
     if (!answer) return;
     try {
       const credentials = await redeemWeb(answer);
@@ -136,65 +134,6 @@ export function signIn({ show, done, account, create = false, back, web = false,
       status.textContent = '';
       go.hidden = false;
     }
-  }
-
-  async function askCode() {
-    const mine = ++screen;
-    const error = problem();
-    const status = h('p', { class: 'waiting', role: 'status' }, 'Getting a code…');
-    const code = h('output', { class: 'code', 'aria-label': 'Your code' }, '········');
-    const open = button('Copy code and open GitHub', 'https://github.com/login/device', () => { navigator.clipboard?.writeText(code.textContent).catch(() => {}); });
-    open.hidden = true;
-    const again = h('button', { class: 'button', onclick: askCode }, 'Get a new code');
-    again.hidden = true;
-    // Not the main way in the Home Screen app until it is sure that iOS comes back to it.
-    const more = others(...(WEB_SIGN_IN ? [['Try GitHub’s page, without a code', () => askGitHub()]] : []), ['Use a token', askToken]);
-    show({ step: 'code', title: account ? 'Sign in again' : 'Connect GitHub', back: leave, lead: purpose() },
-    h('ol', { class: 'steps' },
-      step('Copy this code', null, code),
-      step('Enter it on GitHub', 'Sign in there if it asks, then allow KOReader GitHub Sync.'),
-      step('Come back here', 'Pagefold continues by itself.')),
-    error, open, again, status, more);
-
-    try {
-      const current = await requestCode();
-      if (mine !== screen) return;
-      code.textContent = current.user;
-      open.hidden = false;
-      status.textContent = 'Waiting for GitHub…';
-      const credentials = await waitFor(current, () => mine === screen);
-      if (!credentials) return;
-      status.textContent = 'Signed in. Looking for your books…';
-      open.hidden = true;
-      await proceed(credentials);
-    } catch (e) {
-      if (mine !== screen) return;
-      error.say(e.advice ?? (e.code === 'expired_token' ? 'This code has expired.' : e.code === 'access_denied' ? 'The sign-in was cancelled on GitHub.'
-        : e instanceof SignInError ? `${e.message} You can use a token instead, below.` : advice(e, { refresh: true }, 'your repository')));
-      status.textContent = '';
-      open.hidden = true;
-      again.hidden = false;
-      if (e.code) await forgetCode();
-    }
-  }
-
-  /** Asks GitHub until the person is done, and at once when they come back to the app. */
-  async function waitFor(code, wanted) {
-    while (wanted()) {
-      await new Promise((resolve) => {
-        const finish = () => { clearTimeout(timer); document.removeEventListener('visibilitychange', finish); resolve(); };
-        const timer = setTimeout(finish, (code.interval + 1) * 1000);
-        if (document.hidden) document.addEventListener('visibilitychange', finish);
-      });
-      if (!wanted()) return null;
-      if (code.until < Date.now() / 1000) throw new SignInError('expired_token', '');
-      if (document.hidden) continue;
-      try {
-        const credentials = await redeem(code);
-        if (credentials) return wanted() ? credentials : null;
-      } catch (e) { if (!offline(e)) throw e; } // iOS cuts requests off while GitHub is in front
-    }
-    return null;
   }
 
   function askToken() {

@@ -15,9 +15,8 @@ What is new for readers. Fixes go live as soon as they are ready, so the app can
 - A missing chapter no longer stops you from reading on, and styles in a book can no longer change the app around it.
 - The slider under “Go to” is as wide as the screen.
 - On iPhones, the area around the clock now has the same color as the page when you lower the brightness or use warm light.
-- Signing in is simpler: in the browser there is GitHub’s page, and a token as the one backup. In the Home Screen app, the other ways are behind “Other ways to sign in”.
 - **See how many days in a row you have read.** The new tab “Stats” in the library counts days on your e-reader and your phone together, and shows the book you are closest to finishing. The days on the e-reader need its reading statistics in your library, which the KOReader plugin uploads.
-- In the browser, sign in on GitHub's own page, without a code to type. On an iPhone, the Home Screen app still uses the code.
+- **Signing in needs no code any more.** Tap “Continue with GitHub”, in the browser and in the app on the Home Screen. A token is the one backup. If you are signed in, you stay signed in.
 - **Pagefold is ready for Android phones.** The back gesture closes the menu or the book before it leaves the app, and after a link in a book it returns to where you were. Pagefold shows how to install it, with an Install button where Chrome allows it. It has not been tried on a real Android phone yet, so please report what is odd.
 - With iOS 27.3, the page behind a note stays as it is when the keyboard opens.
 - On iOS 27, the start picture can show again where the screen stayed black for a moment. If it still does, wait until the library says “Synced”, then remove Pagefold from the Home Screen and add it again.

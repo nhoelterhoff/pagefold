@@ -13,7 +13,7 @@ A reader for iPhone and Android that shares its books, reading position and note
 ## Set up
 
 1. Open **[nhoelterhoff.github.io/pagefold](https://nhoelterhoff.github.io/pagefold/)** in Safari on the iPhone. It shows how to add Pagefold to the Home Screen. Open it from there, because iOS keeps its data separate from Safari. On Android, use Chrome and tap **Install**.
-2. Tap **Create a new library** if you start from nothing, or **Connect my library** if your e-reader already syncs with a repository. Tap **Continue with GitHub** and allow the app. On an iPhone, the Home Screen app shows a code to enter on GitHub instead. This is the same GitHub App as on the e-reader, [KOReader GitHub Sync](https://github.com/apps/koreader-github-sync).
+2. Tap **Create a new library** if you start from nothing, or **Connect my library** if your e-reader already syncs with a repository. Tap **Continue with GitHub** and allow the app. This is the same GitHub App as on the e-reader, [KOReader GitHub Sync](https://github.com/apps/koreader-github-sync).
    - **Create** makes a private repository called `my-library`, with two guide books and a sample newspaper in `epubs/`, so an e-reader gets them too. If GitHub refuses, Pagefold opens GitHub's form with everything filled in.
    - **Connect** finds a repository you already chose for the app by itself and adds nothing to it. It warns you when the repository is public.
 
@@ -79,7 +79,7 @@ KOReader stores positions as XPointers such as `/body/DocFragment[4]/body/p[10]/
 
 ## Publish your own copy
 
-Fork this repository, turn on Actions in the fork, and set **Settings → Pages → Source** to **GitHub Actions**. For sign-in with a code, deploy the relay with `npx wrangler deploy --config relay/wrangler.toml` after setting `SITES` to your site's address, and put the relay's address in `app/js/config.js` and in the Content Security Policy in `app/index.html`. For signing in on GitHub's own page, also set `CALLBACK` in `config.js` to your site's address, add that as a callback URL in the GitHub App, and store the app's client secret with `npx wrangler secret put CLIENT_SECRET --config relay/wrangler.toml`. Without a secret, set `WEB_SIGN_IN` to `false`. Signing in with a token works without the relay. Then run the **Publish** workflow once. After that, every push to `main` that changes `app/` publishes the site.
+Fork this repository, turn on Actions in the fork, and set **Settings → Pages → Source** to **GitHub Actions**. For signing in on GitHub's page, deploy the relay with `npx wrangler deploy --config relay/wrangler.toml` after setting `SITES` to your site's address, and put the relay's address in `app/js/config.js` and in the Content Security Policy in `app/index.html`. Also set `CALLBACK` in `config.js` to your site's address, add that as a callback URL in the GitHub App, and store the app's client secret with `npx wrangler secret put CLIENT_SECRET --config relay/wrangler.toml`. Signing in with a token works without the relay. Then run the **Publish** workflow once. After that, every push to `main` that changes `app/` publishes the site.
 
 ## Contribute
 
