@@ -2,29 +2,21 @@
 
 What is new for readers. Fixes go live as soon as they are ready, so the app can already contain what is listed under "Unreleased". Settings shows the version and the date of the app on your phone.
 
-## Unreleased
+## 0.1.0
 
-- On the open iPhone Duo held sideways, books fill the whole width of the library.
-- After turning the phone or coming back from another app, iOS can leave an empty band above Pagefold. Pagefold now asks iOS to remove it. If the band stays, fold and unfold the phone.
-- **Notes and places are safer.** Two phones with the same book open no longer overwrite each other's notes. Notes and pages are still saved after iOS has interrupted the app's storage. A tap beside a note you are writing keeps it.
-- Books open at the right place more reliably: an old backup from the e-reader no longer takes you back, and a book opened right after the start also finds the newest place.
-- One book or note that cannot be synced no longer holds back all the others.
-- Your own note on a highlight from the e-reader opens again when you tap it.
-- Holding the phone with a second finger no longer stops a highlight.
-- Words with hidden hyphens, common in German books, can be marked whole and found by the search. Searching also finds words with a curly apostrophe.
-- A missing chapter no longer stops you from reading on, and styles in a book can no longer change the app around it.
-- The slider under “Go to” is as wide as the screen.
-- On iPhones, the area around the clock now has the same color as the page when you lower the brightness or use warm light.
-- **See how many days in a row you have read.** The new tab “Stats” in the library counts days on your e-reader and your phone together, and shows the book you are closest to finishing. The days on the e-reader need its reading statistics in your library, which the KOReader plugin uploads.
 - **Signing in needs no code any more.** Tap “Continue with GitHub”, in the browser and in the app on the Home Screen. A token is the one backup. If you are signed in, you stay signed in.
-- **Pagefold is ready for Android phones.** The back gesture closes the menu or the book before it leaves the app, and after a link in a book it returns to where you were. Pagefold shows how to install it, with an Install button where Chrome allows it. It has not been tried on a real Android phone yet, so please report what is odd.
-- With iOS 27.3, the page behind a note stays as it is when the keyboard opens.
-- On iOS 27, the start picture can show again where the screen stayed black for a moment. If it still does, wait until the library says “Synced”, then remove Pagefold from the Home Screen and add it again.
-- With night mode off, the page stays light, also when Safari or Chrome darkens other websites.
-- No more than two lines in a row end with a hyphen.
-- On iPhones turned sideways, a swipe from the right edge turns one page, not two.
-- With the phone sideways, Contents, Notes, Search and Go to are no longer covered by the settings in the menu.
-- Swiping from the edge of a page no longer changes the brightness or warmth by accident. Only a clearly vertical slide does.
+- **See how many days in a row you have read.** The new tab “Stats” in the library counts days on your e-reader and your phone together, and shows the book you are closest to finishing. The days on the e-reader need its reading statistics in your library, which the KOReader plugin uploads.
+- **Pagefold is ready for Android phones.** The back gesture closes the menu or the book before it leaves the app, and Pagefold shows how to install it. It has not been tried on a real Android phone yet, so please report what is odd.
+- **Notes and places are safer.** Two phones with the same book open no longer overwrite each other's notes, and notes and pages are still saved after iOS has interrupted the app's storage. One book or note that cannot be synced no longer holds back the others.
+- **Books open at the right place more reliably.** An old backup from the e-reader no longer takes you back, and a book opened right after the start also finds the newest place.
+- **More books on the open iPhone Duo.** Held sideways, the library fills its whole width.
+- **Fewer accidents while reading.** Swiping from the edge no longer changes the brightness or warmth, turns one page and not two on a phone held sideways, and a second finger no longer stops a highlight.
+- **Marking and searching find more.** Words with hidden hyphens, common in German books, can be marked whole and found, and so can words with a curly apostrophe. Your own note on a highlight from the e-reader opens again when you tap it.
+- **Calmer pages.** No more than two lines in a row end with a hyphen, a missing chapter no longer stops you, and styles in a book can no longer change the app around it.
+- **Colors that fit.** The area around the clock follows brightness and warm light, and with night mode off the page stays light, also when the browser darkens other websites.
+- **Better on iOS 27.** The page stays as it is when the keyboard opens for a note. The start picture can show again where the screen stayed black. If it does not, wait until the library says “Synced”, then remove Pagefold from the Home Screen and add it again.
+- Coming back from another app, iOS 27 can leave an empty band above Pagefold on the open iPhone Duo. Pagefold now asks iOS to remove it. If it stays, fold and unfold the phone.
+- With the phone sideways, the settings in the menu no longer cover Contents, Notes, Search and Go to.
 
 ## 0.0.1
 
