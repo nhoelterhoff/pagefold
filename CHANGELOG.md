@@ -2,6 +2,10 @@
 
 What is new for readers. Fixes go live as soon as they are ready, so the app can already contain what is listed under "Unreleased". Settings shows the version and the date of the app on your phone.
 
+## Unreleased
+
+- **Add books from your phone.** In the library, open the settings and tap “Add a book”. You can read it at once, also offline, and Pagefold sends it to your library on GitHub, so your e-reader gets it too. On Android, you can also share an EPUB from another app with Pagefold.
+
 ## 0.1.0
 
 - **Signing in needs no code any more.** Tap “Continue with GitHub”, in the browser and in the app on the Home Screen. A token is the one backup. If you are signed in, you stay signed in.

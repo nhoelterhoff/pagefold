@@ -15,6 +15,7 @@ import { Speaker, canSpeak } from './speech.js';
 import { COMMIT, DATE, VERSION } from './version.js';
 import { summarize } from './stats.js';
 import { books, clearAll, files, kv, sidecars } from './store.js';
+import { takeShared } from './shared.js';
 import { Sync } from './sync.js';
 import { glyph, h, icon, link } from './ui.js';
 
@@ -87,6 +88,7 @@ function showSetup(account, direct, returned) {
     } else if (!sync.account) await sync.startAsGuest();
     closeSetup();
     await showLibrary();
+    await addShared();
   }, account, direct, returned);
 }
 
@@ -274,16 +276,17 @@ function resumeCard(item) {
 function emptyShelf() {
   if (sync.running) return h('p', { class: 'empty' }, 'Loading your books…');
   if (folder === 'archive') return h('p', { class: 'empty' }, 'Books you finish and archive appear here.');
-  const { owner, repo, branch } = sync.account;
+  const { repo } = sync.account;
   return h('div', { class: 'empty' }, glyph('book'), h('h2', {}, 'No books yet'),
-    h('p', {}, `Add an EPUB to the epubs folder of ${repo}. It appears here when you come back.`),
-    Object.assign(link(`https://github.com/${owner}/${repo}/upload/${branch}/epubs`, 'Upload on GitHub'), { className: 'button' }));
+    h('p', {}, `Choose EPUBs on this phone, or add them to the epubs folder of ${repo}.`),
+    h('button', { class: 'button', onclick: pickBooks }, 'Add a book'));
 }
 
 function libraryMenu() {
   const item = (title, detail, onclick) => h('button', { onclick }, h('div', {}, title), detail ? h('small', {}, detail) : null);
   const { owner, repo } = sync.account ?? {};
   sheet('Settings', h('div', { class: 'list' },
+    sync.account && item('Add a book', 'Choose EPUBs on this phone. They go to your library on GitHub.', () => { closeLayer(); pickBooks(); }),
     item(`Night mode: ${{ auto: `like the ${PHONE}`, true: 'on', false: 'off' }[settings.night]}`, `Light text on black. Like the ${PHONE} means it follows ${onAndroid ? 'the dark theme of Android' : 'Light and Dark in iOS'}.`, async () => {
       await change('night', { auto: true, true: false, false: 'auto' }[settings.night]); libraryMenu();
     }),
@@ -300,6 +303,42 @@ function libraryMenu() {
     item(`Version ${VERSION}`, `${DATE ? `Updated ${new Date(`${DATE}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}` : 'Not published'} (${COMMIT}). See what is new.`,
       () => window.open(`${SOURCE}/blob/main/CHANGELOG.md`, '_blank', 'noopener,noreferrer')),
     h('div', { class: 'item' }, h('small', {}, 'Pagefold is free and open source. ', link(SOURCE, 'Get help or see the code')), h('small', {}, describeScreen()))), 'Back to the library');
+}
+
+const picker = h('input', { type: 'file', accept: '.epub,application/epub+zip', multiple: true, hidden: true });
+picker.addEventListener('change', async () => {
+  const chosen = [...picker.files];
+  await addBooks(chosen);
+  picker.value = ''; // so the same file can be chosen again
+});
+const pickBooks = () => { if (!picker.isConnected) document.body.append(picker); picker.click(); };
+
+/** Puts files on the shelf and says what became of them. */
+async function addBooks(chosen) {
+  if (!chosen.length) return;
+  toast('Adding…');
+  const added = [];
+  const refused = [];
+  for (const file of chosen) {
+    try { added.push(await sync.addBook(file.name, await file.arrayBuffer())); } catch (error) { refused.push([file.name, error.message]); }
+  }
+  const fresh = added.filter((b) => !b.known);
+  if (fresh.length) sync.refreshAgain();
+  toastBox.hidden = true;
+  if (refused.length) {
+    dialog(fresh.length ? `${fresh.length} of ${chosen.length} added` : 'Not added', h('div', {}, refused.map(([name, why]) => h('p', {}, h('strong', {}, name), h('br'), why))), [['OK', null, true]]);
+  } else if (added.length > 1) toast(fresh.length ? `${fresh.length} ${fresh.length === 1 ? 'book' : 'books'} added` : 'These books are already in your library');
+  else {
+    const [book] = added;
+    const { title } = await describe(book.sha).catch(() => ({}));
+    toast(`${title || book.name} ${book.known ? `is already in your ${book.folder === 'archive' ? 'archive' : 'library'}` : 'added'}`, 'Read', () => openBook(book));
+  }
+}
+
+/** Books that another Android app shared with Pagefold. Without a library they wait for one. */
+async function addShared() {
+  if (!sync.account) { if (await takeShared(true)) toast('Connect GitHub to add the book you shared', 'Connect', connectGitHub); return; }
+  await addBooks(await takeShared());
 }
 
 function installFromMenu() {
@@ -332,9 +371,9 @@ async function showGuides() {
 }
 
 async function signOut() {
-  const waiting = (await books.all()).filter((b) => b.progressDirty || b.notesDirty).length;
+  const waiting = (await books.all()).filter((b) => b.progressDirty || b.notesDirty || sync.added.some((a) => a.sha === b.sha)).length;
   dialog('Sign out?', h('p', {}, waiting
-    ? `${waiting} ${waiting === 1 ? 'book has' : 'books have'} notes or progress that are not on GitHub yet. Signing out deletes them.`
+    ? `${waiting} ${waiting === 1 ? 'book has' : 'books have'} something that is not on GitHub yet: the book itself, notes or progress. Signing out deletes it.`
     : 'This removes your sign-in and the downloaded books from this phone. Everything on GitHub stays.'), [
     ['Cancel'], ['Sign out', async () => { await clearAll(); location.reload(); }, true],
   ]);
@@ -1135,6 +1174,7 @@ async function start() {
     navigator.storage?.persist?.().catch(() => {}); // or iOS may remove the books when space runs low
     await showLibrary();
     sync.refresh();
+    await addShared();
     if (returned && navigator.standalone === false) toast(ELSEWHERE, null, null, 15_000);
   }
   watchForUpdates();

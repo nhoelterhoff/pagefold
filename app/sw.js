@@ -3,7 +3,7 @@ const VERSION = 'dev'; // replaced with the commit when the site is deployed
 const CACHE = `pagefold-${VERSION}`;
 const SHELL = [
   './', 'app.css', 'manifest.webmanifest',
-  ...['boot', 'main', 'device', 'setup', 'signin', 'auth', 'config', 'ui', 'screen', 'speech', 'access', 'picture', 'reader', 'sync', 'github', 'epub', 'zip', 'xpointer', 'notes', 'lua', 'hash', 'store', 'guides', 'stats', 'version'].map((n) => `js/${n}.js`),
+  ...['boot', 'main', 'device', 'setup', 'signin', 'auth', 'config', 'ui', 'screen', 'speech', 'access', 'picture', 'reader', 'sync', 'github', 'epub', 'zip', 'xpointer', 'notes', 'lua', 'hash', 'store', 'shared', 'guides', 'stats', 'version'].map((n) => `js/${n}.js`),
   ...['serif', 'sans'].flatMap((f) => ['400-normal', '400-italic', '700-normal', '700-italic'].map((v) => `fonts/noto-${f}-latin-${v}.woff2`)),
   'fonts/noto-serif-latin-ext-400-normal.woff2',
   'guides/reading.epub', 'guides/library.epub', 'guides/sample.epub',
@@ -23,8 +23,17 @@ self.addEventListener('activate', (event) => {
     .then(() => self.clients.claim()));
 });
 
+/** Android's share menu sends files here (share_target in the manifest). The app takes them from the cache, in shared.js. */
+async function receive(request) {
+  const form = await request.formData();
+  const cache = await caches.open('shared-books');
+  await Promise.all(form.getAll('books').filter((f) => f instanceof File).map((f, i) => cache.put(`./shared?${new URLSearchParams({ n: `${Date.now()}-${i}`, name: f.name })}`, new Response(f))));
+  return Response.redirect('./?shared', 303);
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
+  if (request.method === 'POST' && request.url === new URL('./share', location).href) { event.respondWith(receive(request)); return; }
   if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
   event.respondWith(caches.open(CACHE).then(async (cache) => (
     await cache.match(request.mode === 'navigate' ? './' : request, { ignoreSearch: true })) ?? fetch(request)));

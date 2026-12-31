@@ -51,4 +51,4 @@ export const files = table('files'); // EPUB bytes by Git blob SHA
 export const books = table('books'); // title, position and annotations by Git blob SHA
 export const sidecars = table('sidecars'); // parsed Kindle backups by Git blob SHA
 
-export const clearAll = () => Promise.all([kv, files, books, sidecars].map((t) => t.clear()));
+export const clearAll = () => Promise.all([...[kv, files, books, sidecars].map((t) => t.clear()), globalThis.caches?.delete('shared-books')]);
