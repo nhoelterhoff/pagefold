@@ -54,7 +54,9 @@ export async function comingBack() {
 }
 
 export async function redeemWeb({ code, verifier, error }) {
-  if (error) throw new SignInError(error, error === 'unknown' ? 'This sign-in was not started here, or took too long. Please start again.' : 'GitHub did not complete the sign-in.');
+  if (error) throw new SignInError(error, error === 'unknown' ? navigator.standalone === false
+    ? 'This sign-in was not started here, or took too long. If you started in the app on your Home Screen, go back there and use the code.'
+    : 'This sign-in was not started here, or took too long. Please start again.' : 'GitHub did not complete the sign-in.');
   const data = await relay('/token', { code, code_verifier: verifier });
   if (!data.access_token) throw new SignInError(data.error ?? 'relay', data.error === 'bad_verification_code' ? 'This sign-in has expired. Please start again.' : 'GitHub did not complete the sign-in.');
   return credentials(data, true);

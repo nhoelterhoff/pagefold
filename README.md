@@ -13,13 +13,13 @@ A reader for iPhone and Android that shares its books, reading position and note
 ## Set up
 
 1. Open **[nhoelterhoff.github.io/pagefold](https://nhoelterhoff.github.io/pagefold/)** in Safari on the iPhone. It shows how to add Pagefold to the Home Screen. Open it from there, because iOS keeps its data separate from Safari. On Android, use Chrome and tap **Install**.
-2. Tap **Create a new library** if you start from nothing, or **Connect my library** if your e-reader already syncs with a repository. Copy the code and enter it on GitHub. This is the same GitHub App as on the e-reader, [KOReader GitHub Sync](https://github.com/apps/koreader-github-sync).
+2. Tap **Create a new library** if you start from nothing, or **Connect my library** if your e-reader already syncs with a repository. Tap **Continue with GitHub** and allow the app. On an iPhone, the Home Screen app shows a code to enter on GitHub instead. This is the same GitHub App as on the e-reader, [KOReader GitHub Sync](https://github.com/apps/koreader-github-sync).
    - **Create** makes a private repository called `my-library`, with two guide books and a sample newspaper in `epubs/`, so an e-reader gets them too. If GitHub refuses, Pagefold opens GitHub's form with everything filled in.
    - **Connect** finds a repository you already chose for the app by itself and adds nothing to it. It warns you when the repository is public.
 
 To look around first, tap **Read the guides without GitHub**. Your place and notes then stay on the phone, and move along if you create a library later.
 
-You can use a fine-grained token instead, with **Contents: Read and write** for only your reading repository. The app opens GitHub's form with the right values filled in.
+As a backup that does not need the relay, you can use a fine-grained token, with **Contents: Read and write** for only your reading repository. The app opens GitHub's form with the right values filled in.
 
 Your sign-in is stored on the phone. Books, notes and positions go directly between the phone and `api.github.com`. GitHub does not let web pages finish a sign-in, so that step, and renewing the sign-in, pass through a [small relay](relay/worker.js) that stores and logs nothing. The page's Content Security Policy blocks every other address. [Security](SECURITY.md) explains the limits.
 
