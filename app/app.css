@@ -13,7 +13,8 @@
   --paper: #f6f5f1; --ink: #111; --line: #111; --soft: #666; --faint: #c9c7c1; --mark: #cfcdc6; --select: #a9a7a0;
   --top: env(safe-area-inset-top, 0px); --right: max(env(safe-area-inset-right, 0px), var(--strip, 0px));
   --bottom: env(safe-area-inset-bottom, 0px); --left: env(safe-area-inset-left, 0px);
-  color-scheme: light; --ui: 1; /* text size of menus, from iOS */
+  color-scheme: only light; /* "only", or Safari and Chrome may darken the page by themselves */
+  --ui: 1; /* text size of menus, from iOS */
 }
 :root.night { --paper: #000; --ink: #ddd; --line: #aaa; --soft: #999; --faint: #333; --mark: #444; --select: #666; color-scheme: dark; }
 
@@ -54,7 +55,8 @@ button { background: none; border: 0; padding: 0; border-radius: 0; cursor: poin
 .flow * { max-width: 100%; color: inherit !important; background-color: transparent !important; border-color: currentColor !important; }
 .flow.justify :is(p, dd) { text-align: justify !important; } /* not list items: they are short, and would only get gaps */
 .flow.justify :is(blockquote, th, td, .kicker, .dateline, .meta, .badges) p, .flow.justify :is(.kicker, .dateline, .meta, .badges, .byline) { text-align: inherit; }
-.flow.hyphens { -webkit-hyphens: auto; hyphens: auto; hyphenate-limit-chars: 6 3 3; -webkit-hyphenate-limit-before: 3; -webkit-hyphenate-limit-after: 3; }
+.flow.hyphens { -webkit-hyphens: auto; hyphens: auto; hyphenate-limit-chars: 6 3 3; -webkit-hyphenate-limit-before: 3; -webkit-hyphenate-limit-after: 3;
+  -webkit-hyphenate-limit-lines: 2; hyphenate-limit-lines: 2; }
 .flow :is(p, li, dd, blockquote) { text-wrap: pretty; }
 .flow :is(h1, h2, h3, h4) { text-wrap: balance; }
 .flow :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; break-inside: avoid; -webkit-hyphens: manual; hyphens: manual; }

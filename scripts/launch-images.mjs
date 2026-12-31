@@ -27,7 +27,8 @@ for (const [width, height, scale] of SCREENS) {
     const name = `${width}x${height}@${scale}-${look}.png`;
     await view.screenshot({ path: new URL(name, folder).pathname });
     const side = width > height;
-    links.push(`<link rel="apple-touch-startup-image" href="launch/${name}" media="(device-width: ${width}px) and (device-height: ${height}px) and (-webkit-device-pixel-ratio: ${scale}) and (orientation: ${side ? 'landscape' : 'portrait'}) and (prefers-color-scheme: ${look})">`);
+    // Without the height: iOS 27 compares it with a wrong one and then shows black (WebKit bug 326500). Width and scale tell all of these apart.
+    links.push(`<link rel="apple-touch-startup-image" href="launch/${name}" media="(device-width: ${width}px) and (-webkit-device-pixel-ratio: ${scale}) and (orientation: ${side ? 'landscape' : 'portrait'}) and (prefers-color-scheme: ${look})">`);
   }
   await view.close();
 }

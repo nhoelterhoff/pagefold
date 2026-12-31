@@ -1081,13 +1081,17 @@ test('starts on a screen in the color it was left in, which matches the launch p
     const image = new Image();
     image.src = link.href;
     await image.decode();
-    const [width, height, scale] = link.media.match(/\d+/g).map(Number);
+    const [width, height, scale] = link.href.match(/(\d+)x(\d+)@(\d)/).slice(1).map(Number);
+    if (!link.media.includes(`(device-width: ${width}px) and (-webkit-device-pixel-ratio: ${scale})`)) return false;
     const context = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
     context.drawImage(image, 0, 0);
     const paper = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).join();
     return image.naturalWidth === width * scale && image.naturalHeight === height * scale && paper === (link.media.includes('dark') ? '0,0,0' : '246,245,241');
   })));
   assert.ok(pictures.length >= 28 && pictures.every(Boolean));
+  const media = await start.evaluate(() => [...document.querySelectorAll('link[rel=apple-touch-startup-image]')].map((link) => link.media));
+  assert.equal(new Set(media).size, media.length, 'one picture for each screen');
+  assert.ok(media.every((m) => !m.includes('device-height')), 'iOS 27 reports a wrong one');
 });
 
 test('holding a picture opens it, and it can be enlarged', async (t) => {
@@ -1142,6 +1146,15 @@ test('night mode follows the iPhone until someone chooses', async (t) => {
   await page.reload();
   await page.waitForSelector('.card');
   assert.equal((await night())[0], false);
+});
+
+test('leaves the page to the app: no other dark mode, and on the iPhone no smaller page for the keyboard', async (t) => {
+  for (const [standalone, resizes] of [[true, false], [undefined, true]]) {
+    const page = await visit(mockGitHub({}), t, { standalone, ...(standalone ? {} : { userAgent: ANDROID }) });
+    const [viewport, scheme] = await page.evaluate(() => [document.querySelector('meta[name=viewport]').content, getComputedStyle(document.documentElement).colorScheme]);
+    assert.equal(viewport.includes('interactive-widget=resizes-content'), resizes);
+    assert.match(scheme, /only/);
+  }
 });
 
 test('the library stays put while it is scrolled and synced', async (t) => {
