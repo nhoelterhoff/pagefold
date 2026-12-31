@@ -62,7 +62,9 @@ async function serveApi(github, t) {
 
 async function connect(page) {
   await page.click('text="Connect my library"');
-  await page.click('text="Use a token instead"');
+  const others = page.locator('text="Other ways to sign in"'); // in the Home Screen app
+  await page.locator('text="Use a token instead"').or(others).click();
+  if (await others.count()) await page.click('text="Use a token"');
   await page.fill('#token', 'secret-token');
   await page.click('text="Connect"');
   // With books in one repository the app goes straight on.
@@ -469,7 +471,7 @@ test('signs in on GitHub and comes back, without a code to type', async (t) => {
   assert.equal(github.relay.length, calls);
 });
 
-test('a sign-in that GitHub did not finish can be repeated, or done with a code', async (t) => {
+test('a sign-in that GitHub did not finish can be repeated, or done with a token', async (t) => {
   const github = mockGitHub({ [`epubs/${NAME}`]: sample });
   const page = await visit(github, t);
   await githubPage(page, github, (state) => `error=access_denied&state=${state}`);
@@ -479,9 +481,13 @@ test('a sign-in that GitHub did not finish can be repeated, or done with a code'
   await page.goto(`${base}?code=${'x'.repeat(20)}&state=made-up`);
   await page.waitForSelector('.error:has-text("not started here")');
   assert.deepEqual(github.relay, []);
-  github.allowed = true;
-  await page.click('text="Use a code instead"');
+  // The one other way needs no relay.
+  assert.deepEqual(await page.locator('.quiet').allTextContents(), ['Use a token instead']);
+  await page.click('text="Use a token instead"');
+  await page.fill('#token', 'secret-token');
+  await page.click('text="Connect"');
   await synced(page);
+  assert.deepEqual(github.relay, []);
 });
 
 test('the Home Screen app signs in with a code', async (t) => {
@@ -489,6 +495,42 @@ test('the Home Screen app signs in with a code', async (t) => {
   await page.click('text="Connect my library"');
   await page.waitForSelector('.code:has-text("ABCD-1234")');
   assert.equal(await page.locator('text="Continue with GitHub"').count(), 0);
+});
+
+test('the Home Screen app can try GitHub’s page, wherever iOS comes back', async (t) => {
+  const github = mockGitHub({ [`epubs/${NAME}`]: sample });
+  const page = await visit(github, t, { standalone: true });
+  const account = (p) => p.evaluate(async () => (await import('./js/store.js')).kv.get('account'));
+  const choose = async () => {
+    await page.click('text="Other ways to sign in"');
+    await page.click('text="Try GitHub’s page, without a code"');
+  };
+  // It comes back to the app.
+  await githubPage(page, github);
+  await page.click('text="Connect my library"');
+  await choose();
+  await page.click('text="Continue with GitHub"');
+  await synced(page);
+  assert.equal((await account(page)).web, true);
+
+  // It ends in a page on top that shares the app's storage: the app picks the sign-in up.
+  await page.click('[aria-label="Menu"]');
+  await page.click('text="Sign in again"');
+  await choose();
+  await page.evaluate(async () => {
+    const { kv } = await import('./js/store.js');
+    await kv.set('account', { ...await kv.get('account'), token: 'ghu_other' });
+    window.before = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForFunction(() => !window.before);
+  await page.waitForSelector('#library .card');
+
+  // It ends in Safari, which knows nothing of the app: that is said there, and nothing is signed in.
+  const safari = await visit(github, t, { standalone: false });
+  await safari.goto(`${base}?code=${'c'.repeat(20)}&state=from-the-app`);
+  await safari.waitForSelector('.error:has-text("app on your Home Screen")');
+  assert.equal(await account(safari), undefined);
 });
 
 test('asks for the repository when the app has none, or there is a choice', async (t) => {
@@ -948,13 +990,19 @@ test('sliding along the edges changes brightness and warmth, like KOReader', asy
     await page.mouse.up();
   };
   const light = () => page.evaluate(() => (document.querySelector('#warm').hidden ? null : document.querySelector('#warm').style.background));
+  // iOS paints the area around the clock in the background of the body on top of the root's.
+  const around = () => page.evaluate(() => [document.body, document.documentElement].map((e) => getComputedStyle(e).backgroundColor)
+    .find((color) => color !== 'rgba(0, 0, 0, 0)'));
   assert.equal(await light(), null);
+  assert.equal(await around(), 'rgb(246, 245, 241)');
   await slide(28, 200, 325);
   assert.equal(await light(), 'rgb(153, 153, 153)');
+  assert.equal(await around(), 'rgb(148, 147, 145)');
   await slide(28, 325, 200);
   assert.equal(await light(), null);
   await slide(350, 325, 200);
   assert.equal(await light(), 'rgb(255, 196, 137)');
+  assert.equal(await around(), 'rgb(246, 188, 129)');
   assert.equal(await number(), before, 'the page stays');
   assert.equal(await page.locator('.panel').count(), 0);
 
@@ -1133,7 +1181,7 @@ test('starts on a screen in the color it was left in, which matches the launch p
     const box = document.querySelector('#splash .mark').getBoundingClientRect();
     return [getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.body).backgroundColor, Math.round(box.left + box.width / 2 - innerWidth / 2), Math.round(box.top + box.height / 2 - innerHeight / 2)];
   });
-  assert.deepEqual(look, ['rgb(0, 0, 0)', 'rgb(0, 0, 0)', 0, 0]);
+  assert.deepEqual(look, ['rgb(0, 0, 0)', 'rgba(0, 0, 0, 0)', 0, 0]);
   const pictures = await start.evaluate(async () => Promise.all([...document.querySelectorAll('link[rel=apple-touch-startup-image]')].map(async (link) => {
     const image = new Image();
     image.src = link.href;
