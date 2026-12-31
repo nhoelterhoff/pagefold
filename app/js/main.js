@@ -1,4 +1,4 @@
-import { comingBack } from './auth.js';
+import { comingBack, ELSEWHERE } from './auth.js';
 import { SOURCE } from './config.js';
 import { askInstall, canInstall, installed as onHomeScreen, onAndroid, onIPhone, PHONE, watchBack } from './device.js';
 import { Epub } from './epub.js';
@@ -1135,6 +1135,7 @@ async function start() {
     navigator.storage?.persist?.().catch(() => {}); // or iOS may remove the books when space runs low
     await showLibrary();
     sync.refresh();
+    if (returned && navigator.standalone === false) toast(ELSEWHERE, null, null, 15_000);
   }
   watchForUpdates();
 }

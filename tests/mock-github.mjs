@@ -5,7 +5,7 @@ export const blobSha = (data) => createHash('sha1').update(`blob ${Buffer.byteLe
 
 export function mockGitHub(initial) {
   const files = new Map(Object.entries(initial).map(([k, v]) => [k, Buffer.from(v)]));
-  const state = { files, writes: [], asked: [], creates: false, accepted: false, public: false, failOn: null, tokens: new Set(), offline: false, readOnly: false, expired: false, valid: null, allowed: false, relay: [], repos: ['me/library'], kindleTime: '2026-12-01T10:00:00Z' };
+  const state = { files, writes: [], asked: [], creates: false, accepted: false, public: false, failOn: null, tokens: new Set(), offline: false, readOnly: false, expired: false, valid: null, relay: [], repos: ['me/library'], kindleTime: '2026-12-01T10:00:00Z' };
   state.commits = []; // of positions, newest first
   let pending;
   state.text = (path) => files.get(path)?.toString();
@@ -76,15 +76,13 @@ export function mockGitHub(initial) {
     }
     return json({ message: `Unexpected ${method} ${path}` }, 500);
   };
-  /** The sign-in relay together with GitHub's device sign-in. */
+  /** The sign-in relay together with GitHub's sign-in. */
   state.relayHandler = async (route) => {
     const request = route.request();
     const form = new URLSearchParams(request.postData() ?? '');
     state.relay.push([new URL(request.url()).pathname, ...form.keys()].join(' '));
     const json = (body) => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(body) });
-    if (request.url().endsWith('/device')) return json({ device_code: 'd'.repeat(40), user_code: 'ABCD-1234', expires_in: 900, interval: 0 });
     if (form.has('code') && createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url') !== state.challenge) return json({ error: 'bad_verification_code' });
-    if (form.has('device_code') && !state.allowed) return json({ error: 'authorization_pending' });
     if (form.has('refresh_token') && form.get('refresh_token') !== state.refresh) return json({ error: 'bad_refresh_token' });
     const n = state.issued = (state.issued ?? 0) + 1;
     Object.assign(state, { valid: `ghu_${n}`, refresh: `ghr_${n}` });
