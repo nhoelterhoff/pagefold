@@ -6,6 +6,7 @@ What is new for readers. Fixes go live as soon as they are ready, so the app can
 
 - **See how long you have read.** “Stats” shows your reading time in the last seven days, on the e-reader and the phone together. Pagefold measures it like KOReader and saves it to your library in the same format. Time you read on the phone before this update is not known.
 - A day you read on the phone without a connection now counts on the day you read, not on the day it syncs. A day counts from one minute of reading, as on the e-reader.
+- A tap at the very right turns to the next page, also beside the buttons and the clock on the iPhone Duo.
 
 ## 0.1.0
 
