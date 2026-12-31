@@ -10,3 +10,6 @@ try {
   const gap = screen.width - innerWidth;
   if (innerHeight > innerWidth && gap >= 60 && gap <= 120) document.documentElement.style.setProperty('--middle', `${screen.width / 2}px`);
 }
+// On Android the page shrinks to the space above the keyboard. Not on the iPhone, where iOS 27.3 began to do the same:
+// on the Duo, a page that short would lose its side strip and lay out the book again behind every note.
+if (!('standalone' in navigator)) document.querySelector('meta[name=viewport]').content += ', interactive-widget=resizes-content';
