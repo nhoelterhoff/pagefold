@@ -61,7 +61,9 @@ async function serveApi(github, t) {
 
 async function connect(page) {
   await page.click('text="Connect my library"');
-  await page.click('text="Use a token instead"');
+  const others = page.locator('text="Other ways to sign in"'); // in the Home Screen app
+  await page.locator('text="Use a token instead"').or(others).click();
+  if (await others.count()) await page.click('text="Use a token"');
   await page.fill('#token', 'secret-token');
   await page.click('text="Connect"');
   // With books in one repository the app goes straight on.
@@ -931,13 +933,19 @@ test('sliding along the edges changes brightness and warmth, like KOReader', asy
     await page.mouse.up();
   };
   const light = () => page.evaluate(() => (document.querySelector('#warm').hidden ? null : document.querySelector('#warm').style.background));
+  // iOS paints the area around the clock in the background of the body on top of the root's.
+  const around = () => page.evaluate(() => [document.body, document.documentElement].map((e) => getComputedStyle(e).backgroundColor)
+    .find((color) => color !== 'rgba(0, 0, 0, 0)'));
   assert.equal(await light(), null);
+  assert.equal(await around(), 'rgb(246, 245, 241)');
   await slide(28, 200, 325);
   assert.equal(await light(), 'rgb(153, 153, 153)');
+  assert.equal(await around(), 'rgb(148, 147, 145)');
   await slide(28, 325, 200);
   assert.equal(await light(), null);
   await slide(350, 325, 200);
   assert.equal(await light(), 'rgb(255, 196, 137)');
+  assert.equal(await around(), 'rgb(246, 188, 129)');
   assert.equal(await number(), before, 'the page stays');
   assert.equal(await page.locator('.panel').count(), 0);
 
@@ -1116,7 +1124,7 @@ test('starts on a screen in the color it was left in, which matches the launch p
     const box = document.querySelector('#splash .mark').getBoundingClientRect();
     return [getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.body).backgroundColor, Math.round(box.left + box.width / 2 - innerWidth / 2), Math.round(box.top + box.height / 2 - innerHeight / 2)];
   });
-  assert.deepEqual(look, ['rgb(0, 0, 0)', 'rgb(0, 0, 0)', 0, 0]);
+  assert.deepEqual(look, ['rgb(0, 0, 0)', 'rgba(0, 0, 0, 0)', 0, 0]);
   const pictures = await start.evaluate(async () => Promise.all([...document.querySelectorAll('link[rel=apple-touch-startup-image]')].map(async (link) => {
     const image = new Image();
     image.src = link.href;

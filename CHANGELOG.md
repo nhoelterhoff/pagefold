@@ -4,6 +4,7 @@ What is new for readers. Fixes go live as soon as they are ready, so the app can
 
 ## Unreleased
 
+- On iPhones, the area around the clock now has the same color as the page when you lower the brightness or use warm light.
 - Signing in is simpler: in the browser there is GitHub’s page, and a token as the one backup. In the Home Screen app, the other ways are behind “Other ways to sign in”.
 - In the browser, sign in on GitHub's own page, without a code to type. On an iPhone, the Home Screen app still uses the code.
 - **Pagefold is ready for Android phones.** The back gesture closes the menu or the book before it leaves the app, and after a link in a book it returns to where you were. Pagefold shows how to install it, with an Install button where Chrome allows it. It has not been tried on a real Android phone yet, so please report what is odd.
