@@ -909,6 +909,50 @@ test('quick taps turn pages and nothing moves the app', async (t) => {
   await page.waitForFunction(() => window.scrollY === 0);
 });
 
+test('an open phone on its side shows four books in a row, and the open book takes the space of two', async (t) => {
+  const files = Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [`epubs/${n}.epub`, n === 1 ? sample : Buffer.concat([sample.subarray(0, -2), Buffer.from([1, 0, 64 + n])])]));
+  const page = await visit(mockGitHub(files), t, { standalone: true, viewport: { width: 867, height: 669 }, screenWidth: 466 });
+  await connect(page);
+  await synced(page);
+  await open(page);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(500);
+  await page.mouse.click(430, 20);
+  await page.click('[aria-label="Back to library"]');
+  await page.waitForSelector('.card.resume');
+  const places = await page.evaluate(() => [...document.querySelectorAll('.shelf .card')].map((card) => {
+    const { left, top } = card.getBoundingClientRect();
+    return { left: Math.round(left), top: Math.round(top), cover: Math.round(card.querySelector('.cover').getBoundingClientRect().width) };
+  }));
+  const rows = [...new Set(places.map((p) => p.top))];
+  assert.deepEqual(rows.map((top) => places.filter((p) => p.top === top).length), [3, 4]);
+  assert.equal(places[3].left, places[0].left, 'nothing is left empty below the open book');
+  assert.ok(places.every((p) => Math.abs(p.cover - places[0].cover) <= 1), 'all covers are as wide');
+});
+
+test('asks iOS for the space it can keep above the app on a phone on its side', async (t) => {
+  const page = await visit(mockGitHub({}), t, { standalone: true, viewport: { width: 867, height: 669 }, screenWidth: 466 });
+  const back = (gap) => page.evaluate(async (height) => {
+    const meta = document.querySelector('meta[name=viewport]');
+    const seen = [];
+    const watch = new MutationObserver(() => seen.push(meta.content.includes('viewport-fit=cover')));
+    watch.observe(meta, { attributes: true });
+    // What iOS does: the page gets shorter, and the height it could have stays.
+    Object.defineProperty(document.documentElement, 'clientHeight', { get: () => height, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((resolve) => { setTimeout(resolve, 700); });
+    delete document.documentElement.clientHeight;
+    watch.disconnect();
+    return [...seen, meta.content.includes('viewport-fit=cover')];
+  }, 669 - gap);
+  await page.waitForTimeout(3200);
+  assert.deepEqual(await back(0), [true], 'nothing is missing, so nothing is touched');
+  await page.waitForTimeout(3200);
+  const asked = await back(82);
+  assert.ok(asked.length > 1, 'the edges were asked for anew');
+  assert.equal(asked.at(-1), true, 'and the page asks for them as before');
+});
+
 test('a highlight is drawn on its words, and its ends can be moved', async (t) => {
   const github = mockGitHub({ [`epubs/${NAME}`]: sample });
   const page = await phone(github, t);

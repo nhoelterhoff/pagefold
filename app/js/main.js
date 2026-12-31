@@ -166,7 +166,6 @@ async function showLibrary() {
       while (shelf.children.length > nodes.length) shelf.lastChild.remove();
     } else $('#library').replaceChildren(header, h('div', { class: guest ? 'shelf guest' : 'shelf', 'data-folder': folder }, nodes));
     $('.shelf').dataset.drawn = drawn;
-    $('.shelf').style.setProperty('--rows', Math.max(1, Math.ceil(others.length / 2)));
   }
   $('#library').hidden = !$('#setup').hidden;
   $('#splash')?.remove();
