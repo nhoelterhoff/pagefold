@@ -40,6 +40,7 @@ export function mergeAnnotations(a, b) {
   return [...byId.values()].sort((x, y) => (x.fraction ?? 0) - (y.fraction ?? 0) || (x.id < y.id ? -1 : 1));
 }
 
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const guideData = new Map();
 
 export class Sync extends EventTarget {
@@ -142,20 +143,29 @@ export class Sync extends EventTarget {
     this.error = null;
     try {
       await this.addFirstFiles();
-      const tree = await this.github.tree();
+      const tree = await this.queue(() => this.github.tree()); // not during a push, or the list is older than what was pushed
       this.remote = tree.filter((f) => /^(epubs|archive)\/.*\.epub$/i.test(f.path) || /^(metadata|notes)\//.test(f.path) || f.path === STATISTICS)
         .map(({ path, sha, size }) => ({ path, sha, size }));
       this.index();
       await kv.set('remote', this.remote);
       this.changed();
-      await this.pushAll();
+      // One book that fails must not hold back the others. What it says is shown at the end.
+      let failed = null;
+      const attempt = async (work) => {
+        try { await work(); } catch (error) {
+          if (error.status === 401 || error instanceof TypeError || error.name === 'TimeoutError') throw error;
+          failed ??= error;
+        }
+      };
+      for (const b of await books.all()) if (b.progressDirty || b.notesDirty) await attempt(() => this.push(b.sha));
       await this.loadSidecars();
       await this.loadPositions();
       for (const book of this.library()) {
-        if (!await files.has(book.sha)) { await this.download(book.sha); this.changed(); }
+        if (!await files.has(book.sha)) await attempt(async () => { await this.download(book.sha); this.changed(); });
       }
       await this.tidy();
       await this.loadDays().catch((error) => console.warn('Kept the last reading days', error)); // no reason to call the sync failed
+      if (failed) throw failed;
       await kv.set('lastSync', this.lastSync = Date.now());
     } catch (error) {
       this.error = error;
@@ -210,7 +220,7 @@ export class Sync extends EventTarget {
           time: await this.github.lastChange(f.path),
         });
       } catch (error) {
-        if (error instanceof GitHubError || error instanceof TypeError) throw error;
+        if (error instanceof GitHubError || error instanceof TypeError || error.name === 'TimeoutError') throw error;
         console.warn('Skipped an unreadable Kindle backup', error); // the next backup may be fine
       }
     }
@@ -231,15 +241,18 @@ export class Sync extends EventTarget {
     return listed.filter((f) => f.path.startsWith(root) && /^[\da-f-]+\.json$/i.test(f.path.slice(root.length)) && !(f.size > 16384));
   }
 
-  /** Positions other devices shared for this book. */
-  async shared(sha, listed) {
+  /** Positions other devices shared for this book. With `all`, one that cannot be fetched is an error. */
+  async shared(sha, listed, all = false) {
     const positions = [];
     for (const f of this.positionFiles(sha, listed)) {
       if (f.path.endsWith(`/${this.device}.json`)) { this.shaAt.set(f.path, f.sha); continue; }
       try {
         const data = JSON.parse(new TextDecoder().decode(await this.github.blob(f.sha)));
         if (validPosition(data, sha)) positions.push(data);
-      } catch (error) { console.warn('Skipped a position file', error); }
+      } catch (error) {
+        if (all && !(error instanceof SyntaxError)) throw error;
+        console.warn('Skipped a position file', error);
+      }
     }
     return positions;
   }
@@ -248,9 +261,10 @@ export class Sync extends EventTarget {
   async loadPositions() {
     for (const { sha } of this.library()) {
       const from = this.positionFiles(sha, this.remote).filter((f) => !f.path.endsWith(`/${this.device}.json`)).map((f) => f.sha).sort().join();
-      if (!from || (await this.book(sha)).seenFrom === from) continue;
-      const newest = (await this.shared(sha, this.remote)).sort((a, b) => b.timestamp - a.timestamp)[0];
-      if (newest) await this.update(sha, (b) => { b.seen = newest; b.seenFrom = from; });
+      const known = await this.book(sha);
+      if (!from || known.seenFrom === from && known.shares !== undefined) continue;
+      const found = await this.shared(sha, this.remote, true);
+      await this.update(sha, (b) => { this.see(b, found); b.shares ??= false; b.seenFrom = from; });
     }
   }
 
@@ -291,21 +305,36 @@ export class Sync extends EventTarget {
     return [...known?.read ?? [], ...(here ? [today] : [])];
   }
 
+  /** Keeps the newest of the positions found, and whether the e-reader shares its own. */
+  see(record, found) {
+    for (const p of found) {
+      if (p.timestamp > (record.seen?.timestamp ?? 0)) record.seen = p;
+      if (p.source === 'KOReader') record.shares = true;
+    }
+  }
+
+  /**
+   * The e-reader's place from its backup, for plugin releases that do not share progress. Its time is that of the
+   * upload, which can be days after the reading. So it does not count once the e-reader shares its place itself.
+   */
+  backupPosition(record, backup) {
+    return backup?.xpointer && !record.shares
+      ? { source: 'KOReader', timestamp: backup.time, progress: backup.progress, xpointer: backup.xpointer } : null;
+  }
+
   /** The newest position from any other device, newer than `since`. */
   async latestPosition(sha, since = 0, online = navigator.onLine) {
     if (guide(sha)) return null;
     let latest = null;
     const consider = (p) => { if (p && p.timestamp > (latest?.timestamp ?? since)) latest = p; };
     if (online && this.github) {
-      const tree = this.running ? null : await this.github.tree().catch(() => null);
-      for (const p of await this.shared(sha, tree ?? this.remote)) consider(p);
+      const tree = await this.github.tree().catch(() => null); // also during a sync, whose list may not be there yet
+      const found = await this.shared(sha, tree ?? this.remote);
+      if (found.length) await this.update(sha, (b) => this.see(b, found));
     }
-    consider((await this.book(sha)).seen); // found by the last sync, also offline
-    // Plugin releases without progress sync still back up the Kindle's own position.
-    const backup = await this.sidecar(sha);
-    if (backup?.xpointer) {
-      consider({ source: 'KOReader', timestamp: backup.time, progress: backup.progress, xpointer: backup.xpointer });
-    }
+    const record = await this.book(sha);
+    consider(record.seen); // also from the last sync, offline
+    consider(this.backupPosition(record, await this.sidecar(sha)));
     return latest;
   }
 
@@ -328,7 +357,8 @@ export class Sync extends EventTarget {
   async savePosition(sha, position) {
     if (!this.account) await this.keepDay();
     return this.update(sha, (b) => {
-      b.position = { schema: 1, source: 'iPhone', contentSHA: sha, timestamp: now(), ...position };
+      // Later than what it continues from, also when the other device's clock is a little ahead.
+      b.position = { schema: 1, source: 'iPhone', contentSHA: sha, timestamp: Math.max(now(), (b.reviewed ?? 0) + 1), ...position };
       b.progressDirty = !guide(sha);
     });
   }
@@ -344,8 +374,9 @@ export class Sync extends EventTarget {
 
   saveAnnotation(sha, annotation) {
     return this.update(sha, (b) => {
+      const before = b.annotations.find((a) => a.id === annotation.id)?.updated ?? 0;
       b.annotations = mergeAnnotations(b.annotations.filter((a) => a.id !== annotation.id),
-        [{ ...annotation, updated: Date.now() }]);
+        [{ ...annotation, updated: Math.max(Date.now(), before + 1) }]);
       b.notesDirty = !guide(sha);
     });
   }
@@ -360,43 +391,48 @@ export class Sync extends EventTarget {
   async push(sha, keepalive = false) {
     if (!this.github || !navigator.onLine || guide(sha)) return;
     await this.queue(async () => {
+      await this.writes; // a page turned or a note saved just now
       await this.pushPosition(sha, keepalive);
       await this.pushAnnotations(sha);
     });
   }
 
-  async pushAll() {
-    for (const b of await books.all()) if (b.progressDirty || b.notesDirty) await this.push(b.sha);
-  }
-
-  /** Writes one of this app's own files, re-reading it when GitHub has a newer version. */
-  async put(path, content, message, keepalive) {
-    const text = typeof content === 'string' ? content : null;
-    if (text !== null && this.shaAt.get(path) === await gitBlobSha(text)) return;
-    try {
-      this.shaAt.set(path, await this.github.write(path, text, message, this.shaAt.get(path), keepalive));
-    } catch (error) {
-      if (error.status !== 409 && error.status !== 422) throw error;
-      const current = await this.github.read(path);
-      this.shaAt.set(path, await this.github.write(path, text, message, current?.sha, keepalive));
+  /** Writes one of this app's own files. When GitHub has a newer version, `again` makes the text once more from that. */
+  async put(path, text, message, { keepalive, again } = {}) {
+    for (let attempt = 0; ; attempt++) {
+      if (this.shaAt.get(path) === await gitBlobSha(text)) return;
+      try {
+        const sha = await this.github.write(path, text, message, this.shaAt.get(path), keepalive);
+        this.shaAt.set(path, sha);
+        // The next start compares with this list, before it has a new one.
+        this.remote = [...this.remote.filter((f) => f.path !== path), { path, sha, size: text.length }];
+        await kv.set('remote', this.remote);
+        return;
+      } catch (error) {
+        if ((error.status !== 409 && error.status !== 422) || attempt > 2) throw error;
+        const current = await this.github.read(path);
+        if (current) this.shaAt.set(path, current.sha); else this.shaAt.delete(path);
+        if (again) text = await again();
+      }
     }
   }
 
   async pushPosition(sha, keepalive) {
     const record = await this.book(sha);
     if (!record.progressDirty || !record.position) return;
-    await this.put(`${PROGRESS}${sha}/${this.device}.json`, JSON.stringify(record.position), SAVED, keepalive);
-    await this.update(sha, (b) => { if (b.position.timestamp === record.position.timestamp) b.progressDirty = false; });
+    await this.put(`${PROGRESS}${sha}/${this.device}.json`, JSON.stringify(record.position), SAVED, { keepalive });
+    await this.update(sha, (b) => { if (same(b.position, record.position)) b.progressDirty = false; });
   }
 
   /** Brings in highlights made on another phone or before a reinstall. */
   async pullAnnotations(sha) {
     const path = `${ANNOTATIONS}${sha}/iphone.json`;
-    if (!this.shaAt.has(path) || !navigator.onLine) return;
-    const file = await this.github.read(path);
+    if (!navigator.onLine) return;
+    const file = await this.github.read(path); // even if it is not in the list, which can be older than another phone's first note
     if (!file) { this.shaAt.delete(path); return; }
     this.shaAt.set(path, file.sha);
-    const data = JSON.parse(file.text);
+    let data = {};
+    try { data = JSON.parse(file.text); } catch { /* said below */ }
     if (data.schema !== 1 || !Array.isArray(data.annotations)) throw new Error('Unreadable iPhone notes file');
     await this.update(sha, (b) => { b.annotations = mergeAnnotations(b.annotations, data.annotations); });
   }
@@ -404,27 +440,26 @@ export class Sync extends EventTarget {
   async pushAnnotations(sha) {
     if (!(await this.book(sha)).notesDirty) return;
     await this.pullAnnotations(sha);
-    const record = await this.book(sha);
+    let record = await this.book(sha);
     const book = this.bySha.get(sha);
     const name = book?.rel ?? record.rel;
     if (!name) return;
-    const data = { schema: 1, source: 'iPhone', contentSHA: sha, file: basename(name), annotations: record.annotations };
-    await this.put(`${ANNOTATIONS}${sha}/iphone.json`, `${JSON.stringify(data, null, 1)}\n`, `Save iPhone highlights: ${basename(name)}`);
+    const data = () => `${JSON.stringify({ schema: 1, source: 'iPhone', contentSHA: sha, file: basename(name), annotations: record.annotations }, null, 1)}\n`;
+    await this.put(`${ANNOTATIONS}${sha}/iphone.json`, data(), `Save iPhone highlights: ${basename(name)}`, {
+      again: async () => { await this.pullAnnotations(sha); record = await this.book(sha); return data(); }, // another phone was faster: keep both
+    });
     const path = notesPath(name);
     const live = record.annotations.filter((a) => !a.deleted);
     const markdown = renderNotes({ title: record.title, author: record.author, filename: basename(name), annotations: live })
       ?? (this.shaAt.has(path) ? `# ${record.title || basename(name)}\n\n- **File:** ${basename(name)}\n` : null);
     if (markdown) await this.put(path, markdown, `Update iPhone notes: ${basename(name)}`);
-    const newest = Math.max(0, ...record.annotations.map((a) => a.updated ?? 0));
-    await this.update(sha, (b) => {
-      if (Math.max(0, ...b.annotations.map((a) => a.updated ?? 0)) === newest) b.notesDirty = false;
-    });
+    await this.update(sha, (b) => { if (same(b.annotations, record.annotations)) b.notesDirty = false; });
   }
 
   /** Moves a finished book to archive/. The Kindle backs up its own notes before it drops its copy. */
   async archive(sha) {
     const book = this.bySha.get(sha);
-    if (book?.folder !== 'epubs') return;
+    if (book?.folder !== 'epubs') throw new Error('This book is no longer in the library. Sync first.');
     await this.push(sha);
     if ((await this.book(sha)).notesDirty) throw new Error('Your notes are not on GitHub yet');
     await this.queue(async () => {
@@ -432,6 +467,7 @@ export class Sync extends EventTarget {
       if (current?.sha !== sha) throw new Error('This book changed on GitHub. Sync first.');
       await this.github.move(book.path, `archive/${book.rel}`, sha, `Archive finished book ${book.rel}`);
     });
+    await this.running; // a sync from before still has the old list
     await this.refresh();
   }
 }

@@ -139,7 +139,9 @@ export class GitHub {
   async read(path) {
     try {
       const file = await this.json(`${this.root}/contents/${encodePath(path)}?ref=${encodeURIComponent(this.branch)}`);
-      return { sha: file.sha, text: fromBase64(file.content) };
+      // Beyond 1 MB the answer comes without the content.
+      const text = file.content || !file.size ? fromBase64(file.content ?? '') : new TextDecoder().decode(await this.blob(file.sha));
+      return { sha: file.sha, text };
     } catch (error) {
       if (error.status === 404) return null;
       throw error;

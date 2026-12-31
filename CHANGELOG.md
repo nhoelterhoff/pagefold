@@ -4,6 +4,14 @@ What is new for readers. Fixes go live as soon as they are ready, so the app can
 
 ## Unreleased
 
+- **Notes and places are safer.** Two phones with the same book open no longer overwrite each other's notes. Notes and pages are still saved after iOS has interrupted the app's storage. A tap beside a note you are writing keeps it.
+- Books open at the right place more reliably: an old backup from the e-reader no longer takes you back, and a book opened right after the start also finds the newest place.
+- One book or note that cannot be synced no longer holds back all the others.
+- Your own note on a highlight from the e-reader opens again when you tap it.
+- Holding the phone with a second finger no longer stops a highlight.
+- Words with hidden hyphens, common in German books, can be marked whole and found by the search. Searching also finds words with a curly apostrophe.
+- A missing chapter no longer stops you from reading on, and styles in a book can no longer change the app around it.
+- The slider under “Go to” is as wide as the screen.
 - On iPhones, the area around the clock now has the same color as the page when you lower the brightness or use warm light.
 - Signing in is simpler: in the browser there is GitHub’s page, and a token as the one backup. In the Home Screen app, the other ways are behind “Other ways to sign in”.
 - **See how many days in a row you have read.** The new tab “Stats” in the library counts days on your e-reader and your phone together, and shows the book you are closest to finishing. The days on the e-reader need its reading statistics in your library, which the KOReader plugin uploads.

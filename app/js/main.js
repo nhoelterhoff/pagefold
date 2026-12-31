@@ -20,6 +20,8 @@ import { glyph, h, icon, link } from './ui.js';
 
 const $ = (selector) => document.querySelector(selector);
 const layer = $('#layer');
+// Looked up once: a book can have elements with the same names.
+const [toastBox, statusBar, ribbon, warmLight, speakerBar, rail] = ['#toast', '#reader > .status', '#reader > .ribbon', '#warm', '#speaker', '#rail'].map((s) => $(`body ${s}`));
 const sync = new Sync();
 const view = $('#reader');
 let settings = { ...DEFAULTS };
@@ -31,12 +33,12 @@ const percent = (n) => `${Math.floor((n ?? 0) * 100)}%`;
 const closeLayer = () => layer.replaceChildren();
 
 let toastTimer;
-function toast(message, action, run) {
-  const box = $('#toast');
+function toast(message, action, run, time = action ? 9000 : 3500) {
+  const box = toastBox;
   box.replaceChildren(h('span', {}, message), action ? h('button', { onclick: () => { box.hidden = true; run(); } }, action) : '');
   box.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { box.hidden = true; }, action ? 9000 : 3500);
+  toastTimer = setTimeout(() => { box.hidden = true; }, time);
 }
 
 /** Keeps a dialog off the selected text: on the other page, or at the other end of the only page. */
@@ -49,10 +51,11 @@ function besideSelection() {
   return middle('top', 'bottom') > (page.top + page.bottom) / 2 ? 'high' : 'low';
 }
 
-function dialog(title, body, buttons, onclose, place = besideSelection()) {
+/** `beside` runs when someone taps next to it instead of a button. */
+function dialog(title, body, buttons, onclose, place = besideSelection(), beside = null) {
   const close = () => { closeLayer(); onclose?.(); };
   layer.replaceChildren(
-    h('div', { class: 'scrim', onclick: close }),
+    h('div', { class: 'scrim', onclick: () => { close(); beside?.(); } }),
     h('div', { class: `box ${place}`, role: 'dialog', 'aria-label': title }, title && h('h2', {}, title), body,
       h('div', { class: 'buttons' }, buttons.map(([label, run, primary]) => h('button', {
         class: primary ? 'primary' : '', onclick: () => { close(); run?.(); },
@@ -73,7 +76,7 @@ function explain(error) {
 /** First start, or only a new sign-in for the library that is already here. `direct` goes straight to connecting. */
 function showSetup(account, direct, returned) {
   $('#library').hidden = true;
-  $('#rail').replaceChildren();
+  rail.replaceChildren();
   $('#splash')?.remove();
   setup(async (checked, isNew) => {
     if (checked) {
@@ -129,7 +132,7 @@ async function shelfItem(book, stored, backups) {
   const ready = Boolean(guide(book.sha)) || stored.has(book.sha);
   const info = await describe(book.sha).catch(() => ({}));
   const backup = ready && !guide(book.sha) ? await sync.sidecar(book.sha, backups) : null;
-  const newest = [info.position, info.seen, backup && { timestamp: backup.time, progress: backup.progress }]
+  const newest = [info.position, info.seen, sync.backupPosition(info, backup)]
     .filter(Boolean).sort((a, b) => b.timestamp - a.timestamp)[0];
   const { timestamp: time = 0, progress } = newest ?? {};
   const left = ready && info.chars && !(progress >= 0.995) ? duration(info.chars * (1 - (progress ?? 0))) : '';
@@ -223,9 +226,9 @@ const openFolder = (name) => () => { folder = name; watchForBack(); showLibrary(
 
 /** On the iPhone Duo the strip below the clock holds what is in the header elsewhere. */
 function libraryRail() {
-  if (!hasRail()) { $('#rail').replaceChildren(); return; }
+  if (!hasRail()) { rail.replaceChildren(); return; }
   const item = (name, label, onclick, props = {}) => h('button', { class: 'place', onclick, ...props }, glyph(name), h('small', {}, label));
-  $('#rail').replaceChildren(
+  rail.replaceChildren(
     item('book', 'Books', openFolder('epubs'), { 'aria-pressed': String(folder === 'epubs') }),
     item('archive', 'Archive', openFolder('archive'), { 'aria-pressed': String(folder === 'archive') }),
     item('stats', 'Stats', openFolder('stats'), { 'aria-pressed': String(folder === 'stats') }),
@@ -340,7 +343,7 @@ async function signOut() {
 
 /** The tap zones, drawn over the page. Shown with the first book, and from the settings. */
 function showGuide() {
-  const message = $('#toast');
+  const message = toastBox;
   const waiting = !message.hidden;
   message.hidden = true;
   const close = () => { closeLayer(); message.hidden = !waiting; kv.set('guided', true); };
@@ -357,17 +360,21 @@ function showGuide() {
 
 let pushTimer;
 let moved = false; // has the reader turned a page since opening?
+let openings = 0;
 
 async function openBook(book) {
   let opened = false;
+  const mine = ++openings; // a slow download must not open over the book that was tapped after it
   try {
-    toast('Opening…');
+    toast('Opening…', null, null, 180_000);
     const data = await sync.download(book.sha);
+    if (mine !== openings) return;
     closeLayer(); // the guides open from a sheet
     if (book.folder === 'archive') await sync.update(book.sha, (b) => { b.keep = true; });
     await describe(book.sha);
     const epub = await Epub.open(data);
     await sync.update(book.sha, (b) => { b.rel = book.rel; });
+    if (mine !== openings) { epub.close(); return; }
     current = book;
     opened = true;
     moved = false;
@@ -381,14 +388,17 @@ async function openBook(book) {
     const known = await sync.latestPosition(book.sha, record.position?.timestamp ?? 0, false);
     await reader.goTo(known ?? record.position ?? { progress: 0 });
     if (current !== book) return; // left again meanwhile
-    if (known) resumed(known);
-    else $('#toast').hidden = true;
+    if (known) {
+      await sync.update(book.sha, (b) => { b.reviewed = Math.max(b.reviewed ?? 0, known.timestamp); });
+      resumed(known);
+    }
+    else toastBox.hidden = true;
     reader.countPages();
     keepAwake();
     if (!await kv.get('guided')) showGuide();
     checkOtherDevices(known?.timestamp ?? record.position?.timestamp ?? 0);
   } catch (error) {
-    if (opened && current !== book) return; // left before it was open
+    if (mine !== openings || (opened && current !== book)) return; // left before it was open
     if (current) closeBook();
     toast(explain(error));
   }
@@ -406,7 +416,11 @@ async function checkOtherDevices(since, manual = false) {
   const { sha } = current;
   if (guide(sha)) return;
   try {
-    await sync.pullAnnotations(sha);
+    if (manual && !navigator.onLine) throw new TypeError('offline');
+    await sync.pullAnnotations(sha).catch((error) => { // the place matters more, unless nothing can be reached
+      if (manual && (error.status === 401 || error instanceof TypeError || error.name === 'TimeoutError')) throw error;
+      console.warn(error);
+    });
     if (current?.sha !== sha) return;
     await loadAnnotations();
     const record = await sync.book(sha);
@@ -414,14 +428,17 @@ async function checkOtherDevices(since, manual = false) {
     if (!newer || current?.sha !== sha) { if (manual) toast('No other position found'); return; }
     await sync.update(sha, (b) => { b.reviewed = Math.max(b.reviewed ?? 0, newer.timestamp); });
     const go = async () => { reader.remember(); resumed(newer, await reader.goTo(newer)); };
-    if (moved || manual) toast(`${percent(newer.progress)} on ${deviceName(newer)}`, 'Go there', go);
+    // Not under someone who is marking or writing something.
+    if (moved || manual || reader.selection || layer.querySelector('.box')) toast(`${percent(newer.progress)} on ${deviceName(newer)}`, 'Go there', go);
     else await go();
   } catch (error) { if (manual) toast(explain(error)); }
 }
 
 async function loadAnnotations() {
   if (!current) return;
-  const [record, backup] = [await sync.book(current.sha), await sync.sidecar(current.sha)];
+  const { sha } = current;
+  const [record, backup] = [await sync.book(sha), await sync.sidecar(sha)];
+  if (current?.sha !== sha) return;
   const mine = record.annotations.filter((a) => !a.deleted);
   const theirs = (backup?.annotations ?? []).map((a, i) => ({ ...a, id: `kindle-${i}`, kindle: true }));
   reader.setAnnotations([...theirs, ...mine]);
@@ -433,13 +450,14 @@ async function closeBook() {
   showSpeaker();
   const { sha } = current ?? {};
   closeLayer();
-  $('#toast').hidden = true;
+  toastBox.hidden = true;
   clearTimeout(pushTimer);
   pushTimer = null;
   current = null;
   view.hidden = true;
   reader.close();
-  if (updateReady) { await sync.push(sha).catch(() => {}); location.reload(); return; }
+  await sync.writes;
+  if (updateReady) { location.reload(); return; } // what is waiting is sent right after
   await showLibrary();
   if (sha) sync.push(sha).catch(() => {}).finally(() => { if (!current) showLibrary(); });
 }
@@ -447,7 +465,7 @@ async function closeBook() {
 function onPage(place) {
   renderStatus(place);
   if (speaker && !reader.relaying) speaker.follow();
-  if (!current || !moved) return;
+  if (!current || !moved || reader.relaying) return; // folding the phone is not reading
   const { sha } = current;
   sync.savePosition(sha, reader.position());
   // Every push is a commit, so page turns are collected for two minutes. Leaving the app pushes at once.
@@ -458,10 +476,10 @@ function renderStatus(place) {
   const here = `${reader.section} ${reader.page}`;
   if (shownPage !== here || !shownAt) { shownPage = here; shownAt = Date.now(); shownChars = place.shown; }
   const metric = settings.footer ? metricButton(place) : null;
-  $('.status').dataset.place = `${pagesOf(place).join(' / ')} ${percent(place.progress)}`;
-  $('.status').replaceChildren(...[metric].filter(Boolean));
+  statusBar.dataset.place = `${pagesOf(place).join(' / ')} ${percent(place.progress)}`;
+  statusBar.replaceChildren(...[metric].filter(Boolean));
   const marked = reader.bookmarksHere().length > 0;
-  $('.ribbon').classList.toggle('on', marked);
+  ribbon.classList.toggle('on', marked);
   readerRail(place, marked);
   document.body.classList.toggle('two-up', place.cols === 2);
 }
@@ -502,8 +520,8 @@ function metricButton(place) {
 
 /** Menu, progress, one number and bookmark in the strip, so the text gets the full height. The progress line turns the page. */
 function readerRail(place, marked) {
-  if (!hasRail()) { $('#rail').replaceChildren(); return; }
-  $('#rail').replaceChildren(...[
+  if (!hasRail()) { rail.replaceChildren(); return; }
+  rail.replaceChildren(...[
     icon('more', 'Menu', showMenu),
     h('button', { class: 'progress', 'aria-label': 'Next page', onclick: () => turn(1) }, settings.footer && h('span', { class: 'track' },
       h('span', { class: 'bar' }, h('i', { style: `height:${place.progress * 100}%` }),
@@ -648,8 +666,8 @@ function warmNow() {
 function showWarmth() {
   const on = warmNow();
   const light = (on ? WARMTH[settings.warmth] : [255, 255, 255]).map((c) => Math.round((c * settings.bright) / 100));
-  $('#warm').hidden = !on && settings.bright === 100;
-  $('#warm').style.background = `rgb(${light})`;
+  warmLight.hidden = !on && settings.bright === 100;
+  warmLight.style.background = `rgb(${light})`;
   // What iOS paints around the page is not under the filter, so it gets the finished colour.
   const paper = `#${(nightNow() ? [0, 0, 0] : [246, 245, 241]).map((c, i) => Math.round((c * light[i]) / 255).toString(16).padStart(2, '0')).join('')}`;
   document.documentElement.style.background = paper;
@@ -698,7 +716,7 @@ function stepper(label, key, min, max, step) {
 }
 
 function showMenu() {
-  $('#toast').hidden = true;
+  toastBox.hidden = true;
   const place = reader.location();
   layer.replaceChildren(
     h('button', { class: 'scrim', 'aria-label': 'Close menu', onclick: closeLayer }),
@@ -707,7 +725,7 @@ function showMenu() {
         icon('back', 'Back to library', closeBook),
         h('div', { class: 'heading' }, reader.book.title || current.name),
         canSpeak && icon('speak', 'Read aloud', () => { closeLayer(); readAloud(); }),
-        icon('undo', 'Previous location', () => { closeLayer(); reader.back(); }, { disabled: !reader.history.length }),
+        icon('undo', 'Previous location', () => { closeLayer(); moved = true; reader.back(); }, { disabled: !reader.history.length }),
         !guide(current.sha) && icon('sync', 'Position on other devices', () => { closeLayer(); checkOtherDevices(0, true); })),
       h('div', { class: 'facts' }, h('div', {}, place.chapter), ...facts(place).map((line) => h('small', {}, line))),
       h('div', { class: 'tabs' }, [['Contents', showContents], ['Notes', showNotes], ['Search', showSearch], ['Go to', showSkim]]
@@ -777,12 +795,12 @@ function showSkim() {
   const label = h('p', {}, at(reader.location().progress));
   const slider = h('input', { type: 'range', min: '0', max: '1000', 'aria-label': 'Position in the book' });
   slider.value = reader.location().progress * 1000;
-  reader.remember();
   let timer;
   slider.addEventListener('input', () => {
+    if (timer === undefined) reader.remember();
     label.textContent = at(slider.value / 1000);
     clearTimeout(timer);
-    timer = setTimeout(() => { moved = true; reader.goToFraction(slider.value / 1000); }, 120);
+    timer = setTimeout(() => { if (!current) return; moved = true; reader.goToFraction(slider.value / 1000); }, 120);
   });
   layer.replaceChildren(h('button', { class: 'scrim', 'aria-label': 'Close menu', onclick: closeLayer }), h('div', { class: 'panel down' }, h('div', { class: 'skim' }, label, slider)));
 }
@@ -790,9 +808,9 @@ function showSkim() {
 // ---- highlights and notes ------------------------------------------------------------------
 
 async function save(annotation) {
-  await sync.saveAnnotation(current.sha, annotation);
-  await loadAnnotations();
   const { sha } = current;
+  try { await sync.saveAnnotation(sha, annotation); } catch (error) { toast(`This could not be saved: ${error.message}`); return; }
+  await loadAnnotations();
   // The plugin also waits about five seconds, so an edit right after is one commit.
   clearTimeout(save.timer);
   save.timer = setTimeout(() => sync.push(sha).catch(() => {}), 5000);
@@ -801,16 +819,16 @@ async function save(annotation) {
 function editNote(annotation) {
   const input = h('textarea', { placeholder: 'Your note', 'aria-label': 'Your note' });
   input.value = annotation.note ?? '';
-  dialog('Note', h('div', {}, h('p', { class: 'quote' }, annotation.text), input), [
-    ['Cancel'],
-    ['Save', () => {
-      const note = input.value.trim();
-      const existing = annotation.id && !annotation.kindle;
-      const { kindle, updated, note: _, ...rest } = annotation;
-      save({ ...rest, ...(note ? { note } : {}), id: existing ? annotation.id : randomId(8),
-        datetime: existing ? annotation.datetime : stamp(), ...(existing ? { datetime_updated: stamp() } : {}) });
-    }, true],
-  ], null, 'high');
+  const keep = () => {
+    const note = input.value.trim();
+    const existing = annotation.id && !annotation.kindle;
+    const { kindle, updated, note: _, ...rest } = annotation;
+    save({ ...rest, ...(note ? { note } : {}), id: existing ? annotation.id : randomId(8),
+      datetime: existing ? annotation.datetime : stamp(), ...(existing ? { datetime_updated: stamp() } : {}) });
+  };
+  // A tap beside it, often only to put the keyboard away, keeps what was written.
+  dialog('Note', h('div', {}, h('p', { class: 'quote' }, annotation.text), input), [['Cancel'], ['Save', keep, true]], null, 'high',
+    () => { if (input.value.trim() && input.value !== (annotation.note ?? '')) { keep(); toast('Note saved'); } });
   input.focus();
 }
 
@@ -860,7 +878,14 @@ function annotationMenu(annotation) {
   });
 }
 
-async function toggleBookmark() {
+let marking = null;
+/** One after the other, or a quick second tap would add a second one instead of removing the first. */
+function toggleBookmark() {
+  marking = (marking ?? Promise.resolve()).then(() => current && bookmarkHere()).catch((error) => toast(explain(error)));
+  return marking;
+}
+
+async function bookmarkHere() {
   const here = reader.bookmarksHere();
   const mine = here.filter((a) => !a.kindle);
   if (mine.length) for (const a of mine) await save({ ...a, deleted: true });
@@ -886,7 +911,7 @@ function readAloud() {
 }
 
 function showSpeaker() {
-  const bar = $('#speaker');
+  const bar = speakerBar;
   bar.hidden = !speaker?.open;
   if (bar.hidden) {
     if (!view.classList.contains('speaking')) return;
@@ -960,7 +985,8 @@ function gestures(surface) {
   const stop = () => { clearTimeout(holdTimer); clearTimeout(cornerTimer); cornerTimer = null; };
 
   surface.addEventListener('pointerdown', (event) => {
-    if (!$('#toast button')) $('#toast').hidden = true;
+    if (!toastBox.querySelector('button')) toastBox.hidden = true;
+    if (start?.selecting && !event.isPrimary) return; // a thumb that holds the phone
     if (!event.isPrimary || event.button) { start = null; stop(); return; }
     surface.setPointerCapture(event.pointerId);
     start = { x: event.clientX, y: event.clientY, target: event.target, time: event.timeStamp };
@@ -1058,13 +1084,13 @@ async function start() {
     ['Cancel'], ['Open', () => window.open(href, '_blank', 'noopener,noreferrer'), true],
   ]));
   gestures($('.surface'));
-  $('.ribbon').addEventListener('click', toggleBookmark);
+  ribbon.addEventListener('click', toggleBookmark);
   // For VoiceOver, which cannot use the tap zones.
   const turned = (direction) => async () => { await turn(direction); $('.page-turned').textContent = facts(reader.location())[0]; };
   $('.to-previous').addEventListener('click', turned(-1));
   $('.to-next').addEventListener('click', turned(1));
   $('.to-menu').addEventListener('click', showMenu);
-  guardLayer(layer, [$('#library'), view, $('#rail'), $('#speaker')]);
+  guardLayer(layer, [$('#library'), view, rail, speakerBar]);
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') { if (!onAndroid) wayBack()?.(); return; } // on Android it counts as back
@@ -1098,7 +1124,7 @@ async function start() {
   setInterval(showWarmth, 60_000);
   systemDark.addEventListener('change', applySettings);
   watchScreen({
-    changed: () => { if (current && reader.section >= 0 && reader.geometry) renderStatus(reader.location()); else if (!$('#library').hidden) libraryRail(); },
+    changed: () => { if (current && reader.leaves && !reader.loading) renderStatus(reader.location()); else if (!$('#library').hidden) libraryRail(); },
     swipe: (direction) => { if (current && !layer.childElementCount) turn(direction); },
   });
 
@@ -1119,6 +1145,7 @@ async function comeBack() {
   applySettings();
   speaker?.wake();
   keepAwake();
+  if (updateReady && !current && !layer.childElementCount && $('#setup').hidden) { location.reload(); return; }
   registration?.update().catch(() => {});
   if (current) {
     moved = false; // someone returning wants the newest position, not an offer of it

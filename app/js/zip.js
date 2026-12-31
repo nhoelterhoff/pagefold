@@ -6,7 +6,7 @@ export class Zip {
     let end = buffer.byteLength - 22;
     const stop = Math.max(0, end - 65535);
     while (end >= stop && view.getUint32(end, true) !== 0x06054b50) end--;
-    if (end < stop) throw new Error('Not a ZIP file');
+    if (end < stop) throw new Error('This file is damaged or not an EPUB');
     const count = view.getUint16(end + 10, true);
     let at = view.getUint32(end + 16, true);
     this.entries = new Map();

@@ -12,6 +12,7 @@ export function mockGitHub(initial) {
   state.handler = async (route) => {
     const request = route.request();
     if (state.offline) return route.abort();
+    await state.before?.(request); // a test can wait here, or change something at the last moment
     const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
     const json = (body, status = 200) => route.fulfill({ status, headers, contentType: 'application/json', body: JSON.stringify(body) });
     const method = request.method();

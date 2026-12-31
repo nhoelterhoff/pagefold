@@ -8,6 +8,9 @@ const MIME = { css: 'text/css', svg: 'image/svg+xml', jpg: 'image/jpeg', jpeg: '
 const REMOVED = 'script, iframe, object, embed, form, base, meta[http-equiv], link, audio, video, foreignObject';
 const URL_ATTRIBUTES = ['src', 'href', 'poster', 'data', 'srcset', 'action', 'formaction', 'background'];
 
+/** Without soft hyphens, which only say where a word may break. */
+export const plain = (text) => text.replace(/\u00ad/g, '');
+
 /** Resolves a relative link inside the ZIP. External links give null. */
 export function resolveHref(base, href) {
   if (/^[a-z][a-z\d+.-]*:|^\/\//i.test(href)) return null;
@@ -147,6 +150,7 @@ export class Epub {
   /** One spine item as an inert <html> element plus its CSS. */
   async section(index) {
     const { path, type } = this.sections[index];
+    if (!this.zip.has(path)) throw new Error('This part is missing from the EPUB file.');
     let doc;
     if (/^image\/(?!svg)/.test(type)) {
       doc = parse('<html><body><img/></body></html>', 'text/html');
@@ -167,6 +171,8 @@ export class Epub {
         if (target) sheets.push(await this.stylesheet(target.path));
       }
     }
+    // Those inside the text would apply to the whole app. Only the copy above is limited to the page.
+    for (const el of doc.querySelectorAll('style')) el.textContent = '';
     await this.sanitize(doc, path);
     for (const head of byName(doc.documentElement, 'head')) head.remove();
     return {
@@ -213,7 +219,7 @@ export class Epub {
     const doc = await this.parseMarkup(path).catch(() => null);
     const body = doc && (doc.body ?? byName(doc, 'body')[0]);
     body?.querySelectorAll('script, style').forEach((e) => e.remove());
-    return body?.textContent.replace(/\s+/g, ' ').trim() ?? '';
+    return plain(body?.textContent ?? '').replace(/\s+/g, ' ').trim();
   }
 
   close() {
