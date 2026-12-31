@@ -4,10 +4,12 @@
 // Write:  metadata/progress/<sha>/<this device>.json   reading position, format of reading_progress.lua
 //         metadata/annotations/<sha>/iphone.json       this app's highlights, notes and bookmarks
 //         notes/<book>.iphone.md                       the same as Markdown, format of notes_export.lua
+//         epubs/<book>.epub                            books added on the phone, never over an existing one
 //         stats/iphone/<this device>/<month>.sqlite3   reading time, format of KOReader's statistics
 // Read for the reading days: those files, stats/statistics.sqlite3, and the dates of this app's older commits.
 // Files the Kindle writes are never changed.
 import { Session } from './auth.js';
+import { Epub } from './epub.js';
 import { GitHub, GitHubError } from './github.js';
 import { GUIDES, PAPERS, guide } from './guides.js';
 import { gitBlobSha, randomId } from './hash.js';
@@ -43,13 +45,26 @@ export function mergeAnnotations(a, b) {
   return [...byId.values()].sort((x, y) => (x.fraction ?? 0) - (y.fraction ?? 0) || (x.id < y.id ? -1 : 1));
 }
 
+/** A name every device can store. Notes go by the name of the book, so it must be new, also in another folder or case. */
+export function freeName(wanted, taken) {
+  const plain = (name) => name.normalize('NFC').toLowerCase();
+  const used = new Set([...taken].map((path) => plain(basename(path))));
+  let stem = basename(wanted.replace(/\.epub$/i, '')).normalize('NFC').replace(/[<>:"|?*\p{Cc}]+/gu, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '') || 'Book';
+  while (new TextEncoder().encode(stem).length > 180) stem = [...stem].slice(0, -1).join('').trim(); // file systems stop at 255 bytes
+  let name = `${stem}.epub`;
+  for (let n = 2; used.has(plain(name)); n++) name = `${stem} (${n}).epub`;
+  return name;
+}
+
+export const LARGEST = 50 * 1024 * 1024;
+
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const guideData = new Map();
 
 export class Sync extends EventTarget {
   async load() {
-    const [account, device, remote, lastSync, guest, seed] = await Promise.all(['account', 'device', 'remote', 'lastSync', 'guest', 'seed'].map((key) => kv.get(key)));
-    Object.assign(this, { account, device, remote: remote ?? [], lastSync: lastSync ?? null, guest: !account && Boolean(guest), seed: seed ?? [] });
+    const [account, device, remote, lastSync, guest, seed, added] = await Promise.all(['account', 'device', 'remote', 'lastSync', 'guest', 'seed', 'added'].map((key) => kv.get(key)));
+    Object.assign(this, { account, device, remote: remote ?? [], lastSync: lastSync ?? null, guest: !account && Boolean(guest), seed: seed ?? [], added: added ?? [] });
     if (!device) await kv.set('device', this.device = randomId());
     if (this.account) this.useAccount();
     this.index();
@@ -77,6 +92,50 @@ export class Sync extends EventTarget {
       for (const f of this.remote) {
         if (isEpub(f.path, folder)) this.bySha.set(f.sha, { ...f, folder, rel: f.path.slice(folder.length + 1), name: basename(f.path) });
       }
+    }
+    for (const { sha, name, size } of this.added) {
+      if (!this.bySha.has(sha)) this.bySha.set(sha, { sha, size, path: `epubs/${name}`, folder: 'epubs', rel: name, name });
+    }
+  }
+
+  /**
+   * Puts a book from the phone on the shelf. It can be read at once, and the next sync sends it to GitHub.
+   * Returns the book, with `known` if it was in the library before.
+   */
+  async addBook(name, data) {
+    if (data.byteLength > LARGEST) throw new Error('This file is larger than 50 MB, which is too much to send from here.');
+    let book;
+    try { book = await Epub.open(data); } catch { throw new Error('This is not an EPUB that Pagefold can read.'); }
+    const locked = ['META-INF/rights.xml', 'META-INF/license.lcpl', 'META-INF/sinf.xml'].some((file) => book.zip.has(file));
+    book.close();
+    if (locked) throw new Error('This book is copy-protected. It only opens in the app of the shop.');
+    const sha = await gitBlobSha(data);
+    if (this.bySha.has(sha)) return { ...this.bySha.get(sha), known: true };
+    await files.set(sha, data);
+    await this.setAdded([...this.added, { sha, name: freeName(name, [...this.bySha.values()].map((b) => b.path)), size: data.byteLength }]);
+    this.index();
+    this.changed();
+    return this.bySha.get(sha);
+  }
+
+  async setAdded(added) { this.added = added; await kv.set('added', added); }
+
+  /** Sends the books added here. `tree` is what GitHub has now, and gets the new files. */
+  async sendAdded(tree, attempt) {
+    for (const { sha, name } of [...this.added]) {
+      await attempt(() => this.queue(async () => {
+        const inLibrary = tree.filter((f) => /^(epubs|archive)\/.*\.epub$/i.test(f.path));
+        // It may have arrived without the answer coming back, or from another device.
+        if (!inLibrary.some((f) => f.sha === sha)) {
+          const data = await files.get(sha);
+          if (data) {
+            const path = `epubs/${freeName(name, inLibrary.map((f) => f.path))}`;
+            // Without the SHA of an older file, GitHub refuses to replace one.
+            tree.push({ path, sha: await this.github.write(path, new Uint8Array(data), `Add ${basename(path)}`), size: data.byteLength });
+          }
+        }
+        await this.setAdded(this.added.filter((b) => b.sha !== sha));
+      }));
     }
   }
 
@@ -134,6 +193,9 @@ export class Sync extends EventTarget {
 
   changed() { this.dispatchEvent(new Event('change')); }
 
+  /** A pass that starts after this moment, for something that was just added. */
+  async refreshAgain() { await this.running; return this.refresh(); }
+
   /** One full pass: list, download, push what is waiting. Concurrent calls share it. */
   refresh() {
     if (!this.account) return Promise.resolve();
@@ -147,11 +209,6 @@ export class Sync extends EventTarget {
     try {
       await this.addFirstFiles();
       const tree = await this.queue(() => this.github.tree()); // not during a push, or the list is older than what was pushed
-      this.remote = tree.filter((f) => /^(epubs|archive)\/.*\.epub$/i.test(f.path) || /^(metadata|notes)\//.test(f.path) || f.path === STATISTICS || /^stats\/iphone\/.*\.sqlite3$/.test(f.path))
-        .map(({ path, sha, size }) => ({ path, sha, size }));
-      this.index();
-      await kv.set('remote', this.remote);
-      this.changed();
       // One book that fails must not hold back the others. What it says is shown at the end.
       let failed = null;
       const attempt = async (work) => {
@@ -160,6 +217,12 @@ export class Sync extends EventTarget {
           failed ??= error;
         }
       };
+      await this.sendAdded(tree, attempt);
+      this.remote = tree.filter((f) => /^(epubs|archive)\/.*\.epub$/i.test(f.path) || /^(metadata|notes)\//.test(f.path) || f.path === STATISTICS || /^stats\/iphone\/.*\.sqlite3$/.test(f.path))
+        .map(({ path, sha, size }) => ({ path, sha, size }));
+      this.index();
+      await kv.set('remote', this.remote);
+      this.changed();
       for (const b of await books.all()) if (b.progressDirty || b.notesDirty) await attempt(() => this.push(b.sha));
       await attempt(() => this.pushTime());
       await this.loadSidecars();

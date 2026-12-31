@@ -9,8 +9,9 @@ const encodePath = (path) => path.split('/').map(encodeURIComponent).join('/');
 
 /** Text or bytes. */
 export function toBase64(value) {
+  const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : value;
   let binary = '';
-  for (const byte of typeof value === 'string' ? new TextEncoder().encode(value) : value) binary += String.fromCharCode(byte);
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);
 }
 
@@ -153,6 +154,7 @@ export class GitHub {
     const data = await this.json(`${this.root}/contents/${encodePath(path)}`, {
       method: 'PUT',
       keepalive,
+      timeout: content.length > 500_000 ? 300_000 : undefined, // a book can take minutes on a slow connection
       body: { message, content: toBase64(content), branch: this.branch, ...(sha ? { sha } : {}) },
     });
     return data.content.sha;
