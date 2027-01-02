@@ -2108,6 +2108,9 @@ async function addBook(page, ...chosen) {
   await chooser.setFiles(chosen);
 }
 
+/** Waits for the files themselves: the library can still say "Synced" from before while a new book is being sent. */
+const sent = (github, ...names) => until(() => names.every((name) => github.files.has(`epubs/${name}`)), `Not sent: ${names.join()}`);
+
 test('adds books from the phone, never over another one', async (t) => {
   const github = mockGitHub({ [`epubs/${NAME}`]: sample, 'archive/Old.epub': makeEpub(chapter('old'), { title: 'Old one' }) });
   const page = await phone(github, t);
@@ -2115,14 +2118,15 @@ test('adds books from the phone, never over another one', async (t) => {
   await addBook(page, file('A: Novel?.epub', novel));
   await page.waitForSelector('#toast:has-text("A Novel added")');
   await page.waitForFunction(() => document.querySelectorAll('.shelf .card').length === 2);
+  await sent(github, 'A Novel.epub');
   await synced(page);
   assert.ok(github.files.get('epubs/A Novel.epub').equals(novel), 'byte for byte, under a name every device can store');
 
   // Another book with the name of one that is there, in any folder and case, gets its own.
   await addBook(page, file('sample.epub', makeEpub(chapter('x'), { title: 'Other' })), file('OLD.epub', makeEpub(chapter('y'), { title: 'Newer' })));
   await page.waitForSelector('#toast:has-text("2 books added")');
+  await sent(github, 'sample (2).epub', 'OLD (2).epub');
   await synced(page);
-  assert.ok(github.files.has('epubs/sample (2).epub') && github.files.has('epubs/OLD (2).epub'), [...github.files.keys()].join());
   assert.ok(github.files.get(`epubs/${NAME}`).equals(sample));
 
   const writes = github.writes.length;
@@ -2150,8 +2154,8 @@ test('a book added offline can be read, and goes to GitHub later', async (t) => 
   github.offline = false;
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await page.waitForFunction(() => document.querySelectorAll('.shelf .card').length === 3);
+  await sent(github, 'Trip (2).epub');
   await synced(page);
-  assert.ok(github.files.has('epubs/Trip (2).epub'));
 });
 
 test('takes a book from the share menu of Android', async (t) => {
@@ -2169,6 +2173,7 @@ test('takes a book from the share menu of Android', async (t) => {
   await page.goto(`${base}?shared`);
   await page.waitForSelector('#toast:has-text("Gift added")');
   assert.equal(new URL(page.url()).search, '');
+  await sent(github, 'Gift & more.epub');
   await synced(page);
   assert.ok(github.files.get('epubs/Gift & more.epub').equals(book));
   await page.reload();
