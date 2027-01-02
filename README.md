@@ -2,13 +2,23 @@
 
 [![CI](https://github.com/nhoelterhoff/pagefold/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nhoelterhoff/pagefold/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A reader for iPhone and Android that shares its books, reading position and notes with KOReader through GitHub. It works with a library synced by [githubsync.koplugin](https://github.com/nhoelterhoff/githubsync.koplugin), looks and behaves like KOReader on an e-reader, and is laid out for the iPhone Duo: one page on the outer display, two pages on the inner one, and buttons and progress in the strip beside the clock. Night mode and a warm light without most of the blue help in the evening.
+A reader for iPhone and Android that shares its books, reading position and notes with KOReader through GitHub. It looks and behaves like KOReader on an e-reader, [works with the plugin GitHub Sync](#works-with-koreader) there, and is laid out for the iPhone Duo: one page on the outer display, two pages on the inner one, and buttons and progress in the strip beside the clock. Night mode and a warm light without most of the blue help in the evening.
 
 ![Two pages side by side on the inner display](docs/inner.png)
 
 ![The library and one page on the outer display](docs/outer.png)
 
 **Status:** new. It is tested on Safari's engine and in use on an iPhone Duo. The Android version is tested in Chrome's engine at common screen sizes, but not yet on a phone. Pagefold is an independent project and is not part of KOReader.
+
+## Works with KOReader
+
+[GitHub Sync for KOReader](https://github.com/nhoelterhoff/githubsync.koplugin) is the plugin for the other half: it connects KOReader on a Kindle, Kobo, PocketBook or Android device to the same private GitHub repository. Pagefold also works without an e-reader.
+
+- **Same books:** an EPUB in `epubs/` arrives on both, also one you add from the phone.
+- **Same place:** stop on the e-reader and continue on the phone, or the other way around. On the e-reader, the plugin asks before it jumps.
+- **Highlights and notes:** Pagefold shows the ones from your e-reader. The ones you make in Pagefold are saved to the repository, but do not appear on the e-reader.
+
+**To start:** [install the plugin](https://github.com/nhoelterhoff/githubsync.koplugin#quickstart-with-your-ai-agent), v0.5.0 or later, and choose the same repository in both.
 
 ## Set up
 
@@ -70,7 +80,7 @@ iOS gives web apps no background sync, and Pagefold works the same on Android, s
 
 - **Pagefold never changes a file the e-reader writes.** The plugin replaces `notes/<book>.md` from its own highlights, so Pagefold's notes go in a file next to it.
 - **Highlights made in Pagefold do not appear on the e-reader.** The plugin only uploads notes. `iphone.json` uses KOReader's field names, so a later plugin version could import it.
-- **The newest position wins**, as in the plugin. Sharing the position back to the e-reader needs a plugin version with reading progress sync.
+- **The newest position wins**, as in the plugin. Sharing the position back to the e-reader needs plugin v0.5.0 or later.
 - **Archiving** happens only when you choose it at the end of a book. It moves the EPUB to `archive/` in one commit, and the e-reader backs up its own notes before it removes its copy.
 - Folder names are the plugin's defaults. Changed names are not supported.
 
